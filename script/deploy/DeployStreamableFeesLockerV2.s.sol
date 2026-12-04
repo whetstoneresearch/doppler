@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { StreamableFeesLockerV2 } from "src/lockers/StreamableFeesLockerV2.sol";
 
@@ -27,8 +28,9 @@ abstract contract DeployStreamableFeesLockerV2 is DeployBase {
         address poolManager,
         address owner
     ) internal returns (address lockerV2) {
-        bytes memory initCode =
-            abi.encodePacked(type(StreamableFeesLockerV2).creationCode, abi.encode(poolManager, owner));
+        bytes memory initCode = abi.encodePacked(
+            vm.getCode("src/lockers/StreamableFeesLockerV2.sol:StreamableFeesLockerV2"), abi.encode(poolManager, owner)
+        );
 
         bool alreadyDeployed;
         (lockerV2, alreadyDeployed) = _deployOrUseExistingVersionedCreate3(
@@ -72,6 +74,12 @@ contract DeployStreamableFeesLockerV2ScriptEthereum is DeployStreamableFeesLocke
     }
 }
 
+contract DeployStreamableFeesLockerV2ScriptBsc is DeployStreamableFeesLockerV2Script {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployStreamableFeesLockerV2ScriptMonad is DeployStreamableFeesLockerV2Script {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -81,6 +89,12 @@ contract DeployStreamableFeesLockerV2ScriptMonad is DeployStreamableFeesLockerV2
 contract DeployStreamableFeesLockerV2ScriptRobinhood is DeployStreamableFeesLockerV2Script {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployStreamableFeesLockerV2ScriptArc is DeployStreamableFeesLockerV2Script {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -99,5 +113,11 @@ contract DeployStreamableFeesLockerV2ScriptArbitrum is DeployStreamableFeesLocke
 contract DeployStreamableFeesLockerV2ScriptBaseSepolia is DeployStreamableFeesLockerV2Script {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployStreamableFeesLockerV2ScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/deploy/DeployStreamableFeesLockerV2.s.sol:DeployStreamableFeesLockerV2Script");
     }
 }

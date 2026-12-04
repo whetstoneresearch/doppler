@@ -142,9 +142,14 @@ contract DopplerDN404 is DN404, Ownable {
         }
     }
 
+    /// @dev Reverts if `to` is the locked migration pool.
+    function _enforcePoolLock(address to) internal view {
+        if (to == pool && isPoolUnlocked == false) revert PoolLocked();
+    }
+
     /// @inheritdoc DN404
     function _transfer(address from, address to, uint256 amount) internal override {
-        if (to == pool && isPoolUnlocked == false) revert PoolLocked();
+        _enforcePoolLock(to);
         if (from != address(0)) {
             uint256 balance = balanceOf(from);
             uint256 frozen = frozenBalances[from];
@@ -160,6 +165,7 @@ contract DopplerDN404 is DN404, Ownable {
     ///  - Move the list's last element (that super() moved into the transferred index) to the
     ///    first unfrozen index (i.e., the new boundary) if it exists.
     function _transferFromNFT(address from, address to, uint256 id, address msgSender) internal override {
+        _enforcePoolLock(to);
         DN404Storage storage $ = _getDN404Storage();
         uint256 F = frozenBalances[from] / UNIT;
         bool wasFrozen;
@@ -176,7 +182,8 @@ contract DopplerDN404 is DN404, Ownable {
             uint256 newLen = $.addressData[from].ownedLength;
             // Perform the minimal swaps to preserve the frozen prefix (minus `id`).
             // Only operate on indices that are < newLen (valid part of the list).
-            if (j < newLen) {
+            // Skip the repair swap on self-transfers when all owned NFTs were frozen.
+            if (j < newLen && (from != to || F < newLen)) {
                 Uint32Map storage fromOwned = $.owned[from];
                 Uint32Map storage oo = $.oo;
                 // The element currently at `i` is what super() moved from the previous last index.

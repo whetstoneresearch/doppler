@@ -3,25 +3,25 @@ pragma solidity ^0.8.24;
 
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { UniswapV2MigratorSplit } from "src/migrators/UniswapV2MigratorSplit.sol";
 
 abstract contract DeployUniV2MigratorSplit is DeployBase {
     function _deployUniV2MigratorSplit(DeployContext memory context) internal returns (address migrator) {
         address airlock = context.config.get(context.chainId, "airlock").toAddress();
-        address topUpDistributor = context.config.get(context.chainId, "top_up_distributor").toAddress();
-        return _deployUniV2MigratorSplit(context, airlock, topUpDistributor);
+        return _deployUniV2MigratorSplit(context, airlock);
     }
 
     function _deployUniV2MigratorSplit(
         DeployContext memory context,
-        address airlock,
-        address topUpDistributor
+        address airlock
     ) internal returns (address migrator) {
         address uniswapV2Factory = context.config.get(context.chainId, "uniswap_v2_factory").toAddress();
         address weth = context.config.get(context.chainId, "weth").toAddress();
         bytes memory initCode = abi.encodePacked(
-            type(UniswapV2MigratorSplit).creationCode, abi.encode(airlock, uniswapV2Factory, topUpDistributor, weth)
+            vm.getCode("src/migrators/UniswapV2MigratorSplit.sol:UniswapV2MigratorSplit"),
+            abi.encode(airlock, uniswapV2Factory, weth)
         );
 
         bool alreadyDeployed;
@@ -34,8 +34,7 @@ abstract contract DeployUniV2MigratorSplit is DeployBase {
             initCode
         );
 
-        address locker =
-            _verifyUniV2MigratorSplitDeployment(migrator, airlock, uniswapV2Factory, topUpDistributor, weth);
+        address locker = _verifyUniV2MigratorSplitDeployment(migrator, airlock, uniswapV2Factory, weth);
         _setConfigAddress(context, "uniswap_v2_migrator_split", migrator);
         _setConfigAddress(context, "uniswap_v2_locker", locker);
 
@@ -51,13 +50,11 @@ abstract contract DeployUniV2MigratorSplit is DeployBase {
         address addr,
         address airlock,
         address uniswapV2Factory,
-        address topUpDistributor,
         address weth
     ) internal view returns (address locker) {
         UniswapV2MigratorSplit migrator = UniswapV2MigratorSplit(payable(addr));
         require(address(migrator.airlock()) == airlock, "UniswapV2MigratorSplit airlock mismatch");
         require(address(migrator.factory()) == uniswapV2Factory, "UniswapV2MigratorSplit factory mismatch");
-        require(address(migrator.TOP_UP_DISTRIBUTOR()) == topUpDistributor, "UniswapV2MigratorSplit top-up mismatch");
         require(address(migrator.weth()) == weth, "UniswapV2MigratorSplit weth mismatch");
 
         locker = address(migrator.locker());
@@ -85,6 +82,12 @@ contract DeployUniV2MigratorSplitScriptEthereum is DeployUniV2MigratorSplitScrip
     }
 }
 
+contract DeployUniV2MigratorSplitScriptBsc is DeployUniV2MigratorSplitScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployUniV2MigratorSplitScriptMonad is DeployUniV2MigratorSplitScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -94,6 +97,12 @@ contract DeployUniV2MigratorSplitScriptMonad is DeployUniV2MigratorSplitScript {
 contract DeployUniV2MigratorSplitScriptRobinhood is DeployUniV2MigratorSplitScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployUniV2MigratorSplitScriptArc is DeployUniV2MigratorSplitScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -112,5 +121,11 @@ contract DeployUniV2MigratorSplitScriptArbitrum is DeployUniV2MigratorSplitScrip
 contract DeployUniV2MigratorSplitScriptBaseSepolia is DeployUniV2MigratorSplitScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployUniV2MigratorSplitScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/deploy/DeployUniV2MigratorSplit.s.sol:DeployUniV2MigratorSplitScript");
     }
 }

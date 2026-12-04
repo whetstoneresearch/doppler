@@ -1,4 +1,104 @@
 {
+    "5042": [
+        {
+            "contractName": "Airlock",
+            "contractAddress": "0x14870A3282bd707b252e3C0f356A68B4c8F6D2ff",
+            "hash": "0x51a1824d72ea5741788648b774e8d5e7bbfca77f65b451d78257b9d79cf7e7f0",
+            "commit": null,
+            "timestamp": 1789487471
+        },
+        {
+            "contractName": "Bundler",
+            "contractAddress": "0x3d1adeD02C8658c8679B3E1432e276FccC90Da43",
+            "hash": "0x6b3f7fe2e727ca13f032ccdf0eec9584c362edbb8fea0d33e31a06dd769b3ba1",
+            "commit": null,
+            "timestamp": 1789487471
+        },
+        {
+            "contractName": "DN404Factory",
+            "contractAddress": "0x46Af39801ACA4A3Fe4b6e42ABec7BB5675CfC693",
+            "hash": "0x5ed208cd507d543987565876d38501bf4c6afe2fb593725eb2d982b44b351746",
+            "commit": null,
+            "timestamp": 1789487471
+        },
+        {
+            "contractName": "DopplerERC20V1",
+            "contractAddress": "0xD26E23c3f83CC40a50469abA9E97F905e2b2256c",
+            "hash": "0xa5b7992cc79e08176a8a33c36e538a9248bfb8400322cf3a29eea987c4b0a67a",
+            "commit": null,
+            "timestamp": 1789487471
+        },
+        {
+            "contractName": "DopplerERC20V1Factory",
+            "contractAddress": "0xFB5120a4d3c69BCeBD138986A87fae2fD0DDC893",
+            "hash": "0xa5b7992cc79e08176a8a33c36e538a9248bfb8400322cf3a29eea987c4b0a67a",
+            "commit": null,
+            "timestamp": 1789487471
+        },
+        {
+            "contractName": "DopplerHookInitializer",
+            "contractAddress": "0xF0d631d54c7e1040CCFa1c2ed737973D6A652544",
+            "hash": "0xf3f46f51b27145649346027bf465de2a7d9f980b28960268203e756e7a9b0a84",
+            "commit": null,
+            "timestamp": 1789487471
+        },
+        {
+            "contractName": "DopplerLensQuoter",
+            "contractAddress": "0x11c420Bdf1d82831516ad118717F2EA03bF86Ea1",
+            "hash": "0xdcf3018a0fdcb64ba440289e9d15e6414af614c45ec7d67c4266146efb22514a",
+            "commit": null,
+            "timestamp": 1789487471
+        },
+        {
+            "contractName": "GovernanceFactory",
+            "contractAddress": "0x42c3B403f82406B72d380404E835eD35E580c03f",
+            "hash": "0x7ea32016a5a3bc41a09263b73604d61d530e3eb0b80956e150c39e5fb3465018",
+            "commit": null,
+            "timestamp": 1789487471
+        },
+        {
+            "contractName": "LaunchpadGovernanceFactory",
+            "contractAddress": "0xFDcAAd19744d2C723862fF49e85139cBEf76Ec14",
+            "hash": "0x5268ea8b9ae11689c8de47b35c86920690985c64cd4a800a582b84bc4d20fd97",
+            "commit": null,
+            "timestamp": 1789487471
+        },
+        {
+            "contractName": "NoOpGovernanceFactory",
+            "contractAddress": "0x7f604b5A8096b06d2CC305b6a843829Eea9F4ba9",
+            "hash": "0x35ca9643f669275909f497c710e62216e27eae6223838f9dbe48d851b3be6bee",
+            "commit": null,
+            "timestamp": 1789487471
+        },
+        {
+            "contractName": "NoOpMigrator",
+            "contractAddress": "0x95eC4FD6d64Df5299F6dEDaA5dF96E45836c5781",
+            "hash": "0xd270019f1cb9d0989a9ae1bde2e673bac4fa82d99d3415e923818c0b3400078f",
+            "commit": null,
+            "timestamp": 1789487471
+        },
+        {
+            "contractName": "Quoter",
+            "contractAddress": "0x30fb0c09e2Fc575DfA2BC6eAA9852ddEB21dce1c",
+            "hash": "0xe2c5c5a28f9586dbdd6219f2ce7fe1f2a7090b230cde3d8cbf7a18e330494c6d",
+            "commit": null,
+            "timestamp": 1789487471
+        },
+        {
+            "contractName": "RehypeDopplerHookInitializer",
+            "contractAddress": "0xA7465b9d101cf3B2381D6CD42f2C5E72f9453984",
+            "hash": "0xe2c5c5a28f9586dbdd6219f2ce7fe1f2a7090b230cde3d8cbf7a18e330494c6d",
+            "commit": null,
+            "timestamp": 1789487471
+        },
+        {
+            "contractName": "TimelockFactory",
+            "contractAddress": "0x7bc626670e2bb5AC23D0c1640B311166ef255C18",
+            "hash": "0x7ea32016a5a3bc41a09263b73604d61d530e3eb0b80956e150c39e5fb3465018",
+            "commit": null,
+            "timestamp": 1789487471
+        }
+    ],
     "8453": [
         {
             "contractName": "TimelockFactory",
@@ -9,6 +109,20 @@
         }
     ],
     "84532": [
+        {
+            "contractName": "Airlock",
+            "contractAddress": "0x0404073d30e1a4f8479b54c88beb824a08f6c7ee",
+            "hash": "0xa2ca590c60b8bce63ddfaa603dd4b0ee9f60200d454b7da5297830c8a671b965",
+            "commit": "b9cef7a",
+            "timestamp": 1748349286
+        },
+        {
+            "contractName": "DopplerHookMigrator",
+            "contractAddress": "0xf848fea3329185529b50228bcb36f3b5a60960c4",
+            "hash": "0xd9301408d2d31e95f5d14ad6742ea897c9f38dba935264203bc76111b3cd1bc7",
+            "commit": "872affd",
+            "timestamp": 1771521278
+        },
         {
             "contractName": "StreamableFeesLockerV2",
             "contractAddress": "0xcE3212e6536F33cD6fbFEE265224131353Ca3D47",

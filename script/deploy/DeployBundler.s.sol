@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { Bundler } from "src/Bundler.sol";
 
@@ -14,7 +15,8 @@ abstract contract DeployBundler is DeployBase {
 
     function _deployBundler(DeployContext memory context, address airlock) internal returns (address bundler) {
         address poolManager = context.config.get(context.chainId, "uniswap_v4_pool_manager").toAddress();
-        bytes memory initCode = abi.encodePacked(type(Bundler).creationCode, abi.encode(airlock, poolManager));
+        bytes memory initCode =
+            abi.encodePacked(vm.getCode("src/Bundler.sol:Bundler"), abi.encode(airlock, poolManager));
 
         bool alreadyDeployed;
         (bundler, alreadyDeployed) = _deployOrUseExistingVersionedCreate3(
@@ -58,6 +60,12 @@ contract DeployBundlerScriptEthereum is DeployBundlerScript {
     }
 }
 
+contract DeployBundlerScriptBsc is DeployBundlerScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployBundlerScriptMonad is DeployBundlerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -67,6 +75,12 @@ contract DeployBundlerScriptMonad is DeployBundlerScript {
 contract DeployBundlerScriptRobinhood is DeployBundlerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployBundlerScriptArc is DeployBundlerScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -85,5 +99,11 @@ contract DeployBundlerScriptArbitrum is DeployBundlerScript {
 contract DeployBundlerScriptBaseSepolia is DeployBundlerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployBundlerScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/deploy/DeployBundler.s.sol:DeployBundlerScript");
     }
 }

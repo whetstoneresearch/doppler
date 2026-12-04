@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.24;
 
-import { Config } from "forge-std/Config.sol";
-import { Script } from "forge-std/Script.sol";
+import { DeployBase } from "script/DeployBase.s.sol";
 import { AirlockMultisigTestnet } from "script/utils/AirlockMultisigTestnet.sol";
 import { ChainIds, checkChainId } from "script/utils/ChainIds.sol";
 import { Airlock, ModuleState } from "src/Airlock.sol";
 
-contract WhitelistDN404FactoryBaseSepoliaScript is Script, Config {
+contract WhitelistDN404FactoryBaseSepoliaScript is DeployBase {
     function run() public {
         checkChainId(ChainIds.BASE_SEPOLIA);
         _loadConfig("./deployments.config.toml", true);

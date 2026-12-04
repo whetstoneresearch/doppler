@@ -41,8 +41,8 @@ contract FeesManagerHandler is Test {
 
     mapping(PoolId poolId => mapping(address beneficiary => uint256 claimed0)) public ghost_claimed0;
     mapping(PoolId poolId => mapping(address beneficiary => uint256 claimed1)) public ghost_claimed1;
-    mapping(PoolId poolId => mapping(address beneficiary => uint256 owed0)) public ghost_owed0;
-    mapping(PoolId poolId => mapping(address beneficiary => uint256 owed1)) public ghost_owed1;
+    mapping(PoolId poolId => mapping(address beneficiary => uint256 owedScaled0)) public ghost_owedScaled0;
+    mapping(PoolId poolId => mapping(address beneficiary => uint256 owedScaled1)) public ghost_owedScaled1;
     mapping(PoolId poolId => mapping(address beneficiary => uint256 shares)) public ghost_shares;
 
     mapping(PoolId poolId => uint256 totalOwed0) public ghost_totalOwed0;
@@ -59,6 +59,7 @@ contract FeesManagerHandler is Test {
 
     PoolId[] internal _poolIds;
     mapping(PoolId poolId => PoolKey poolKey) public _poolKeys;
+    uint256 internal _tokenSalt;
 
     constructor(FeesManagerImplementation implementation_, PoolManagerMock poolManager_) {
         implementation = implementation_;
@@ -76,8 +77,8 @@ contract FeesManagerHandler is Test {
 
     /// @dev Cannot let the fuzzer pass random beneficiaries as it'll be too
     function storeBeneficiaries(uint256 seed) public {
-        TestERC20 token0 = new TestERC20(0);
-        TestERC20 token1 = new TestERC20(0);
+        TestERC20 token0 = _deployToken();
+        TestERC20 token1 = _deployToken();
 
         PoolKey memory poolKey = PoolKey({
             currency0: Currency.wrap(address(token0)),
@@ -92,13 +93,24 @@ contract FeesManagerHandler is Test {
 
         BeneficiaryData[] memory beneficiaries = generateBeneficiaries(PROTOCOL_OWNER, seed);
 
+        _poolIds.push(poolId);
         for (uint256 i; i != beneficiaries.length; ++i) {
             BeneficiaryData memory beneficiary = beneficiaries[i];
 
-            _poolIds.push(poolId);
             _beneficiaries[poolId].push(beneficiary);
             ghost_shares[poolId][beneficiary.beneficiary] = beneficiary.shares;
-            implementation.storeBeneficiaries(poolKey, beneficiaries);
+        }
+        implementation.storeBeneficiaries(poolKey, beneficiaries);
+    }
+
+    function _deployToken() internal returns (TestERC20 token) {
+        bytes32 initCodeHash = keccak256(abi.encodePacked(type(TestERC20).creationCode, abi.encode(uint256(0))));
+        while (true) {
+            bytes32 salt = keccak256(abi.encode("FeesManagerHandler.TestERC20", ++_tokenSalt));
+            address predicted = vm.computeCreate2Address(salt, initCodeHash, address(this));
+            if (predicted.code.length == 0 && vm.getNonce(predicted) == 0) {
+                return new TestERC20{ salt: salt }(0);
+            }
         }
     }
 
@@ -117,21 +129,21 @@ contract FeesManagerHandler is Test {
         ghost_balanceOwed[_poolKeys[poolId].currency0] += fees0;
         ghost_balanceOwed[_poolKeys[poolId].currency1] += fees1;
 
-        // Dumbest and most straightforward way of tracking fees to compare against the implementation
+        // Track WAD-scaled owed fees per beneficiary so truncation occurs only on claim, matching FeesManager
         for (uint256 i; i != _beneficiaries[poolId].length; ++i) {
             BeneficiaryData memory beneficiaryData = _beneficiaries[poolId][i];
-            ghost_owed0[poolId][beneficiaryData.beneficiary] += beneficiaryData.shares * fees0 / WAD;
-            ghost_owed1[poolId][beneficiaryData.beneficiary] += beneficiaryData.shares * fees1 / WAD;
+            ghost_owedScaled0[poolId][beneficiaryData.beneficiary] += beneficiaryData.shares * fees0;
+            ghost_owedScaled1[poolId][beneficiaryData.beneficiary] += beneficiaryData.shares * fees1;
         }
 
         if (ghost_shares[poolId][msg.sender] > 0) {
-            uint256 owed0 = ghost_owed0[poolId][msg.sender];
-            uint256 owed1 = ghost_owed1[poolId][msg.sender];
+            uint256 owed0 = ghost_owedScaled0[poolId][msg.sender] / WAD;
+            uint256 owed1 = ghost_owedScaled1[poolId][msg.sender] / WAD;
 
             ghost_claimed0[poolId][msg.sender] += owed0;
             ghost_claimed1[poolId][msg.sender] += owed1;
-            ghost_owed0[poolId][msg.sender] = 0;
-            ghost_owed1[poolId][msg.sender] = 0;
+            ghost_owedScaled0[poolId][msg.sender] = 0;
+            ghost_owedScaled1[poolId][msg.sender] = 0;
 
             ghost_balanceOf[_poolKeys[poolId].currency0][msg.sender] += owed0;
             ghost_balanceOf[_poolKeys[poolId].currency1][msg.sender] += owed1;
@@ -207,12 +219,12 @@ contract FeesManagerInvariants is Test {
         for (uint256 i; i != poolIds.length; ++i) {
             PoolKey memory poolKey = handler.getPoolKey(poolIds[i]);
 
-            assertLe(
+            assertEq(
                 poolKey.currency0.balanceOf(address(implementation)),
                 handler.ghost_balanceOwed(poolKey.currency0),
                 "Total owed0 should match token0 balance"
             );
-            assertLe(
+            assertEq(
                 poolKey.currency1.balanceOf(address(implementation)),
                 handler.ghost_balanceOwed(poolKey.currency1),
                 "Total owed1 should match token1 balance"
@@ -231,16 +243,14 @@ contract FeesManagerInvariants is Test {
             for (uint256 j; j != beneficiaries.length; ++j) {
                 BeneficiaryData memory beneficiary = beneficiaries[j];
 
-                assertApproxEqRel(
+                assertEq(
                     poolKey.currency0.balanceOf(beneficiary.beneficiary),
                     handler.ghost_balanceOf(poolKey.currency0, beneficiary.beneficiary),
-                    0.001e18,
                     "Claimed0 should match token0 balance"
                 );
-                assertApproxEqRel(
+                assertEq(
                     poolKey.currency1.balanceOf(beneficiary.beneficiary),
                     handler.ghost_balanceOf(poolKey.currency1, beneficiary.beneficiary),
-                    0.001e18,
                     "Claimed1 should match token1 balance"
                 );
             }

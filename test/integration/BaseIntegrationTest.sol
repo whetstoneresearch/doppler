@@ -6,7 +6,7 @@ import { Vm } from "forge-std/Vm.sol";
 import { WETH } from "@solady/tokens/WETH.sol";
 import { Deployers } from "@v4-core-test/utils/Deployers.sol";
 import { Airlock, CreateParams, ModuleState } from "src/Airlock.sol";
-import { TopUpDistributor } from "src/TopUpDistributor.sol";
+
 import { GovernanceFactory } from "src/governance/GovernanceFactory.sol";
 import { NoOpGovernanceFactory } from "src/governance/NoOpGovernanceFactory.sol";
 import { IUniswapV2Router02 } from "src/interfaces/IUniswapV2Router02.sol";
@@ -141,27 +141,22 @@ function deployGovernanceFactory(
 }
 
 function prepareGovernanceFactoryData() pure returns (bytes memory) {
-    return abi.encode("Test Token", 7200, 50_400, 0);
+    return abi.encode("Test Token", 1 days, 7 days, 0);
 }
 
 function deployUniswapV2MigratorSplit(
     Vm vm,
     Airlock airlock,
     address uniswapV2Factory,
-    TopUpDistributor topUpDistributor,
     address weth
 ) returns (UniswapV2MigratorSplit migrator) {
-    migrator = new UniswapV2MigratorSplit(address(airlock), IUniswapV2Factory(uniswapV2Factory), topUpDistributor, weth);
+    migrator = new UniswapV2MigratorSplit(address(airlock), IUniswapV2Factory(uniswapV2Factory), weth);
     address[] memory modules = new address[](1);
     modules[0] = address(migrator);
     ModuleState[] memory states = new ModuleState[](1);
     states[0] = ModuleState.LiquidityMigrator;
     vm.prank(airlock.owner());
     airlock.setModuleState(modules, states);
-}
-
-function deployTopUpDistributor(Vm vm, Airlock airlock) returns (TopUpDistributor topUpDistributor) {
-    new TopUpDistributor(address(airlock));
 }
 
 // Utility functions

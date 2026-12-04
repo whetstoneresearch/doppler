@@ -234,14 +234,15 @@ contract LockableUniswapV3Initializer is IPoolInitializer, IUniswapV3MintCallbac
 
         token0 = IUniswapV3Pool(pool).token0();
         token1 = IUniswapV3Pool(pool).token1();
-        int24 tick;
-        (sqrtPriceX96, tick,,,,,) = IUniswapV3Pool(pool).slot0();
+        (, int24 tick,,,,,) = IUniswapV3Pool(pool).slot0();
 
         address asset = getState[pool].asset;
         bool isToken0 = asset == token0;
 
         int24 farTick = isToken0 ? getState[pool].tickUpper : getState[pool].tickLower;
-        require(asset == token0 ? tick >= farTick : tick <= farTick, CannotMigrateInsufficientTick(farTick, tick));
+        require(isToken0 ? tick >= farTick : tick <= farTick, CannotMigrateInsufficientTick(farTick, tick));
+
+        sqrtPriceX96 = TickMath.getSqrtPriceAtTick(farTick);
 
         uint256 amount0;
         uint256 amount1;

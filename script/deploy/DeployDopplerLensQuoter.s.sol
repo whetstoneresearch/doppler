@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { DopplerLensQuoter } from "src/lens/DopplerLens.sol";
 
@@ -10,8 +11,9 @@ abstract contract DeployDopplerLensQuoter is DeployBase {
     function _deployDopplerLensQuoter(DeployContext memory context) internal returns (address dopplerLensQuoter) {
         address poolManager = context.config.get(context.chainId, "uniswap_v4_pool_manager").toAddress();
         address stateView = context.config.get(context.chainId, "uniswap_v4_state_view").toAddress();
-        bytes memory initCode =
-            abi.encodePacked(type(DopplerLensQuoter).creationCode, abi.encode(poolManager, stateView));
+        bytes memory initCode = abi.encodePacked(
+            vm.getCode("src/lens/DopplerLens.sol:DopplerLensQuoter"), abi.encode(poolManager, stateView)
+        );
 
         bool alreadyDeployed;
         (dopplerLensQuoter, alreadyDeployed) = _deployOrUseExistingVersionedCreate3(
@@ -55,6 +57,12 @@ contract DeployDopplerLensQuoterScriptEthereum is DeployDopplerLensQuoterScript 
     }
 }
 
+contract DeployDopplerLensQuoterScriptBsc is DeployDopplerLensQuoterScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployDopplerLensQuoterScriptMonad is DeployDopplerLensQuoterScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -64,6 +72,12 @@ contract DeployDopplerLensQuoterScriptMonad is DeployDopplerLensQuoterScript {
 contract DeployDopplerLensQuoterScriptRobinhood is DeployDopplerLensQuoterScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployDopplerLensQuoterScriptArc is DeployDopplerLensQuoterScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -82,5 +96,11 @@ contract DeployDopplerLensQuoterScriptArbitrum is DeployDopplerLensQuoterScript 
 contract DeployDopplerLensQuoterScriptBaseSepolia is DeployDopplerLensQuoterScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployDopplerLensQuoterScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/deploy/DeployDopplerLensQuoter.s.sol:DeployDopplerLensQuoterScript");
     }
 }

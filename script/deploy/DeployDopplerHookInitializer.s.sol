@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import { Hooks } from "@v4-core/libraries/Hooks.sol";
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { DopplerHookInitializer } from "src/initializers/DopplerHookInitializer.sol";
 
@@ -26,8 +27,10 @@ abstract contract DeployDopplerHookInitializer is DeployBase {
         address airlock
     ) internal returns (address dopplerHookInitializer) {
         address poolManager = context.config.get(context.chainId, "uniswap_v4_pool_manager").toAddress();
-        bytes memory initCode =
-            abi.encodePacked(type(DopplerHookInitializer).creationCode, abi.encode(airlock, poolManager));
+        bytes memory initCode = abi.encodePacked(
+            vm.getCode("src/initializers/DopplerHookInitializer.sol:DopplerHookInitializer"),
+            abi.encode(airlock, poolManager)
+        );
         (bytes32 salt, address expected) = _mineDopplerHookInitializerSalt(context, airlock, poolManager);
 
         bool alreadyDeployed;
@@ -112,6 +115,12 @@ contract DeployDopplerHookInitializerScriptEthereum is DeployDopplerHookInitiali
     }
 }
 
+contract DeployDopplerHookInitializerScriptBsc is DeployDopplerHookInitializerScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployDopplerHookInitializerScriptMonad is DeployDopplerHookInitializerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -121,6 +130,12 @@ contract DeployDopplerHookInitializerScriptMonad is DeployDopplerHookInitializer
 contract DeployDopplerHookInitializerScriptRobinhood is DeployDopplerHookInitializerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployDopplerHookInitializerScriptArc is DeployDopplerHookInitializerScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -139,5 +154,11 @@ contract DeployDopplerHookInitializerScriptArbitrum is DeployDopplerHookInitiali
 contract DeployDopplerHookInitializerScriptBaseSepolia is DeployDopplerHookInitializerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployDopplerHookInitializerScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/deploy/DeployDopplerHookInitializer.s.sol:DeployDopplerHookInitializerScript");
     }
 }

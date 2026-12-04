@@ -5,7 +5,7 @@ import { WETH as IWETH } from "@solmate/tokens/WETH.sol";
 import { TickMath } from "@v4-core/libraries/TickMath.sol";
 import { TestERC20 } from "@v4-core/test/TestERC20.sol";
 import { Test } from "forge-std/Test.sol";
-import { TopUpDistributor } from "src/TopUpDistributor.sol";
+
 import { SenderNotAirlock } from "src/base/ImmutableAirlock.sol";
 import { IUniswapV2Router02 } from "src/interfaces/IUniswapV2Router02.sol";
 import { UniswapV2Locker } from "src/lockers/UniswapV2Locker.sol";
@@ -16,9 +16,17 @@ import { UNISWAP_V2_FACTORY_MAINNET, UNISWAP_V2_ROUTER_MAINNET, WETH_MAINNET } f
 /// forge-lint: disable-next-item(erc20-unchecked-transfer)
 contract UniswapV2MigratorTest is Test {
     UniswapV2MigratorSplit public migrator;
-    TopUpDistributor public topUpDistributor;
 
     address airlockOwner = makeAddr("AIRLOCK_OWNER");
+
+    /// @dev `sqrtPriceX96` encoding a price of 100 token1 per token0
+    uint160 constant SQRT_PRICE_100_ASSET_PER_ETH = uint160(10 * (uint256(1) << 96));
+
+    /// @dev Deterministic asset addresses sorting below and above `WETH_MAINNET`
+    address constant ASSET_BELOW_WETH = address(0x1111111111111111111111111111111111111111);
+    address constant ASSET_ABOVE_WETH = address(0xFFFF111111111111111111111111111111111111);
+
+    address constant SPLIT_RECIPIENT = address(0xdead);
 
     function owner() external returns (address) {
         return airlockOwner;
@@ -26,12 +34,8 @@ contract UniswapV2MigratorTest is Test {
 
     function setUp() public {
         vm.createSelectFork(vm.envString("ETH_MAINNET_RPC_URL"), 21_093_509);
-        topUpDistributor = new TopUpDistributor(address(this));
-        migrator = new UniswapV2MigratorSplit(
-            address(this), IUniswapV2Factory(UNISWAP_V2_FACTORY_MAINNET), topUpDistributor, WETH_MAINNET
-        );
-        vm.prank(airlockOwner);
-        topUpDistributor.setPullUp(address(migrator), true);
+        migrator =
+            new UniswapV2MigratorSplit(address(this), IUniswapV2Factory(UNISWAP_V2_FACTORY_MAINNET), WETH_MAINNET);
     }
 
     function test_computeDepositAmounts(uint256 balance0, uint256 balance1, uint160 sqrtPriceX96) public {
@@ -362,9 +366,85 @@ contract UniswapV2MigratorTest is Test {
         assertEq(lockedLiquidity, IUniswapV2Pair(pool).balanceOf(address(migrator.locker())), "Wrong locked liquidity");
     }
 
+    /// @dev Migrates a native ETH launch when the asset sorts below WETH
+    function test_migrate_KeepsCorrectPriceWithNativeNumeraireWhenAssetSortsBelowWETH() public {
+        assertLt(uint160(ASSET_BELOW_WETH), uint160(WETH_MAINNET), "Asset should sort below WETH");
+        (, uint256 reserveAsset, uint256 reserveWETH) = _migrateNative(ASSET_BELOW_WETH, 1 ether, 100 ether, 0);
+        assertEq(reserveWETH, 1 ether, "Wrong WETH reserve");
+        assertEq(reserveAsset, 100 ether, "Wrong asset reserve");
+    }
+
+    function test_migrate_KeepsCorrectPriceWithNativeNumeraireWhenAssetSortsAboveWETH() public {
+        assertGt(uint160(ASSET_ABOVE_WETH), uint160(WETH_MAINNET), "Asset should sort above WETH");
+        (, uint256 reserveAsset, uint256 reserveWETH) = _migrateNative(ASSET_ABOVE_WETH, 1 ether, 100 ether, 0);
+        assertEq(reserveWETH, 1 ether, "Wrong WETH reserve");
+        assertEq(reserveAsset, 100 ether, "Wrong asset reserve");
+    }
+
+    /// @dev Excess asset is capped by the available ETH, dust is returned to the recipient
+    function test_migrate_KeepsCorrectPriceWithNativeNumeraireAndExcessAsset() public {
+        (, uint256 reserveAsset, uint256 reserveWETH) = _migrateNative(ASSET_BELOW_WETH, 1 ether, 500 ether, 0);
+        assertEq(reserveWETH, 1 ether, "Wrong WETH reserve");
+        assertEq(reserveAsset, 100 ether, "Wrong asset reserve");
+        assertEq(TestERC20(ASSET_BELOW_WETH).balanceOf(address(0xbeef)), 400 ether, "Wrong asset dust");
+    }
+
+    /// @dev Excess ETH is capped by the available asset, dust is returned to the recipient
+    function test_migrate_KeepsCorrectPriceWithNativeNumeraireAndExcessETH() public {
+        (, uint256 reserveAsset, uint256 reserveWETH) = _migrateNative(ASSET_BELOW_WETH, 100 ether, 100 ether, 0);
+        assertEq(reserveWETH, 1 ether, "Wrong WETH reserve");
+        assertEq(reserveAsset, 100 ether, "Wrong asset reserve");
+        assertEq(TestERC20(WETH_MAINNET).balanceOf(address(0xbeef)), 99 ether, "Wrong WETH dust");
+    }
+
+    /// @dev The proceeds split is taken from the numeraire before the deposit amounts are computed
+    function test_migrate_KeepsCorrectPriceWithNativeNumeraireAndNonZeroShare() public {
+        uint256 balanceBefore = TestERC20(WETH_MAINNET).balanceOf(SPLIT_RECIPIENT);
+        (, uint256 reserveAsset, uint256 reserveWETH) = _migrateNative(ASSET_BELOW_WETH, 1 ether, 100 ether, 0.1e18);
+        assertEq(
+            TestERC20(WETH_MAINNET).balanceOf(SPLIT_RECIPIENT) - balanceBefore,
+            0.1 ether,
+            "Split recipient received a wrong amount"
+        );
+        assertEq(reserveWETH, 0.9 ether, "Wrong WETH reserve");
+        assertEq(reserveAsset, 90 ether, "Wrong asset reserve");
+    }
+
     /* --------------------------------------------------------------------- */
     /*                                Helpers                                */
     /* --------------------------------------------------------------------- */
+    /// @dev Deploys a `TestERC20` at a deterministic address, so its sorting against WETH can be controlled
+    function _deployAssetAt(address where) internal returns (TestERC20 asset) {
+        TestERC20 implementation = new TestERC20(0);
+        vm.etch(where, address(implementation).code);
+        asset = TestERC20(where);
+    }
+
+    /**
+     * @dev Migrates a native ETH launch at `SQRT_PRICE_100_ASSET_PER_ETH` and returns the resulting reserves,
+     * denominated in (asset, WETH) regardless of how the pair ended up being sorted
+     */
+    function _migrateNative(
+        address assetAddress,
+        uint256 ethAmount,
+        uint256 assetAmount,
+        uint256 share
+    ) internal returns (address pool, uint256 reserveAsset, uint256 reserveWETH) {
+        TestERC20 asset = _deployAssetAt(assetAddress);
+
+        pool = migrator.initialize(address(asset), address(0), abi.encode(SPLIT_RECIPIENT, share));
+
+        asset.mint(address(migrator), assetAmount);
+        deal(address(migrator), ethAmount);
+
+        // The source pool is ordered as (ETH, asset), hence the `address(0)` passed as token0
+        migrator.migrate(SQRT_PRICE_100_ASSET_PER_ETH, address(0), address(asset), address(0xbeef));
+
+        (uint112 reserve0, uint112 reserve1,) = IUniswapV2Pair(pool).getReserves();
+        (reserveAsset, reserveWETH) = IUniswapV2Pair(pool).token0() == address(asset)
+            ? (uint256(reserve0), uint256(reserve1))
+            : (uint256(reserve1), uint256(reserve0));
+    }
 
     function _initialize() public returns (address pool, TestERC20 token0, TestERC20 token1) {
         token0 = new TestERC20(1000 ether);

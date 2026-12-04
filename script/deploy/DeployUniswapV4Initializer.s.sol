@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { DopplerDeployer, UniswapV4Initializer } from "src/initializers/UniswapV4Initializer.sol";
 
@@ -20,7 +21,8 @@ abstract contract DeployUniswapV4Initializer is DeployBase {
 
         address dopplerDeployer = _deployDopplerDeployer(context, poolManager);
         bytes memory initCode = abi.encodePacked(
-            type(UniswapV4Initializer).creationCode, abi.encode(airlock, poolManager, dopplerDeployer)
+            vm.getCode("src/initializers/UniswapV4Initializer.sol:UniswapV4Initializer"),
+            abi.encode(airlock, poolManager, dopplerDeployer)
         );
 
         bool alreadyDeployed;
@@ -42,7 +44,9 @@ abstract contract DeployUniswapV4Initializer is DeployBase {
         DeployContext memory context,
         address poolManager
     ) internal returns (address dopplerDeployer) {
-        bytes memory initCode = abi.encodePacked(type(DopplerDeployer).creationCode, abi.encode(poolManager));
+        bytes memory initCode = abi.encodePacked(
+            vm.getCode("src/initializers/UniswapV4Initializer.sol:DopplerDeployer"), abi.encode(poolManager)
+        );
 
         bool alreadyDeployed;
         (dopplerDeployer, alreadyDeployed) = _deployOrUseExistingVersionedCreate3(
@@ -96,6 +100,12 @@ contract DeployUniswapV4InitializerScriptEthereum is DeployUniswapV4InitializerS
     }
 }
 
+contract DeployUniswapV4InitializerScriptBsc is DeployUniswapV4InitializerScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployUniswapV4InitializerScriptMonad is DeployUniswapV4InitializerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -105,6 +115,12 @@ contract DeployUniswapV4InitializerScriptMonad is DeployUniswapV4InitializerScri
 contract DeployUniswapV4InitializerScriptRobinhood is DeployUniswapV4InitializerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployUniswapV4InitializerScriptArc is DeployUniswapV4InitializerScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -123,5 +139,11 @@ contract DeployUniswapV4InitializerScriptArbitrum is DeployUniswapV4InitializerS
 contract DeployUniswapV4InitializerScriptBaseSepolia is DeployUniswapV4InitializerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployUniswapV4InitializerScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/deploy/DeployUniswapV4Initializer.s.sol:DeployUniswapV4InitializerScript");
     }
 }

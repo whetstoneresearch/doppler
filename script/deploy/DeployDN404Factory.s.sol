@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { DN404Factory } from "src/tokens/DN404Factory.sol";
 
@@ -13,7 +14,8 @@ abstract contract DeployDN404Factory is DeployBase {
     }
 
     function _deployDN404Factory(DeployContext memory context, address airlock) internal returns (address factory) {
-        bytes memory initCode = abi.encodePacked(type(DN404Factory).creationCode, abi.encode(airlock));
+        bytes memory initCode =
+            abi.encodePacked(vm.getCode("src/tokens/DN404Factory.sol:DN404Factory"), abi.encode(airlock));
 
         bool alreadyDeployed;
         (factory, alreadyDeployed) = _deployOrUseExistingVersionedCreate3(
@@ -55,6 +57,12 @@ contract DeployDN404FactoryScriptEthereum is DeployDN404FactoryScript {
     }
 }
 
+contract DeployDN404FactoryScriptBsc is DeployDN404FactoryScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployDN404FactoryScriptMonad is DeployDN404FactoryScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -64,6 +72,12 @@ contract DeployDN404FactoryScriptMonad is DeployDN404FactoryScript {
 contract DeployDN404FactoryScriptRobinhood is DeployDN404FactoryScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployDN404FactoryScriptArc is DeployDN404FactoryScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -82,5 +96,11 @@ contract DeployDN404FactoryScriptArbitrum is DeployDN404FactoryScript {
 contract DeployDN404FactoryScriptBaseSepolia is DeployDN404FactoryScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployDN404FactoryScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/deploy/DeployDN404Factory.s.sol:DeployDN404FactoryScript");
     }
 }

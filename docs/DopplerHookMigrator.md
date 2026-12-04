@@ -34,10 +34,11 @@ flowchart LR
 2. Sets the initial LP fee (fixed or dynamic)
 3. Calls `onInitialization` on the Doppler Hook, if one is set
 4. Distributes the proceeds split, if configured
-5. Adds liquidity as two single-sided positions (below and above the current price) to maximize token usage
-6. Transfers the tokens to the `StreamableFeesLockerV2` and locks the positions
+5. Adds liquidity to each valid single-sided range below and above the current price
+6. Transfers the exact currency amounts required by those positions to `StreamableFeesLockerV2` and locks them
+7. Credits any unused currency remainder to the migration recipient for later claim
 
-See the contract source for details on how liquidity is computed and positions are constructed.
+At ordinary prices, both single-sided positions are created. Near a usable tick boundary, only the valid side is created and unused currency is credited for pull-based claiming.
 
 ## Features
 
@@ -71,6 +72,12 @@ After migration, pool governance is managed by the asset's timelock contract. Th
 
 The migrator inherits from `ProceedsSplitter`, enabling a share of the numeraire proceeds to be distributed to a designated recipient during migration. See the [ProceedsSplitter documentation](./ProceedsSplitter.md) for details.
 
+### Migration Refunds
+
+Unused migration balances use pull-based accounting keyed by the migrated pool ID. The authorized recipient calls `claimMigrationRefund(poolId, to)` to claim both currencies.
+
+Aggregate refund liabilities are tracked per currency and excluded from the balance available to subsequent migrations.
+
 ### Liquidity Locking
 
-All migrated liquidity is locked in the `StreamableFeesLockerV2` for a duration specified at initialization time. Fees accrued during the lock period can be streamed to the configured beneficiaries. See the [StreamableFeesLockerV2 documentation](./StreamableFeesLockerV2.md) for details.
+Liquidity represented by valid positions is locked in `StreamableFeesLockerV2` for the configured duration. Currency that cannot be deployed into a valid position is credited to the migration recipient for a later claim. Fees accrued during the lock period can be streamed to the configured beneficiaries. See the [StreamableFeesLockerV2 documentation](./StreamableFeesLockerV2.md) for details.

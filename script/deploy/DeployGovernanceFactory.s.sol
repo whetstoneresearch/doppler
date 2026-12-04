@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { GovernanceFactory } from "src/governance/GovernanceFactory.sol";
 
@@ -16,7 +17,9 @@ abstract contract DeployGovernanceFactory is DeployBase {
         DeployContext memory context,
         address airlock
     ) internal returns (address governanceFactory) {
-        bytes memory initCode = abi.encodePacked(type(GovernanceFactory).creationCode, abi.encode(airlock));
+        bytes memory initCode = abi.encodePacked(
+            vm.getCode("src/governance/GovernanceFactory.sol:GovernanceFactory"), abi.encode(airlock)
+        );
 
         bool alreadyDeployed;
         (governanceFactory, alreadyDeployed) = _deployOrUseExistingVersionedCreate3(
@@ -65,6 +68,12 @@ contract DeployGovernanceFactoryScriptEthereum is DeployGovernanceFactoryScript 
     }
 }
 
+contract DeployGovernanceFactoryScriptBsc is DeployGovernanceFactoryScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployGovernanceFactoryScriptMonad is DeployGovernanceFactoryScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -74,6 +83,12 @@ contract DeployGovernanceFactoryScriptMonad is DeployGovernanceFactoryScript {
 contract DeployGovernanceFactoryScriptRobinhood is DeployGovernanceFactoryScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployGovernanceFactoryScriptArc is DeployGovernanceFactoryScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -92,5 +107,11 @@ contract DeployGovernanceFactoryScriptArbitrum is DeployGovernanceFactoryScript 
 contract DeployGovernanceFactoryScriptBaseSepolia is DeployGovernanceFactoryScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployGovernanceFactoryScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/deploy/DeployGovernanceFactory.s.sol:DeployGovernanceFactoryScript");
     }
 }

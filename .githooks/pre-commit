@@ -59,7 +59,6 @@ else
     case "$staged_file" in
       src/Airlock.sol|\
       src/lockers/StreamableFeesLockerV2.sol|\
-      src/TopUpDistributor.sol|\
       src/lockers/UniswapV2Locker.sol|\
       src/base/BaseDopplerHookInitializer.sol|\
       src/base/BaseDopplerHookMigrator.sol|\

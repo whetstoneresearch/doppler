@@ -60,6 +60,6 @@ FEE=30
 
 ### Deploying
 
-See the deployment documentation in [docs/Deployment.md](/docs/Deployment.md). Configure the required environment variables in `.env` or GitHub, and then run the relevant deployment script directly with `forge script`.
+See the deployment documentation in [docs/Deployment.md](/docs/Deployment.md). Configure the required environment variables in `.env` or GitHub, then use the **Deploy Contracts** GitHub Action. Local `forge script` commands are also documented for simulation and manual execution.
 
-Deployment tooling supports Ethereum, Monad, Robinhood Chain, Base, Arbitrum One, and Base Sepolia. Chain-specific wrappers and required RPC environment variables are listed in the deployment documentation.
+Deployment tooling supports Ethereum, BNB Smart Chain (BSC), Monad, Robinhood Chain, Arc, Base, Arbitrum One, and Base Sepolia. Chain-specific wrappers and required RPC environment variables are listed in the deployment documentation.

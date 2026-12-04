@@ -446,7 +446,7 @@ contract BundlerVestingIntegrationTest is Deployers {
                 "Bundler Vesting Test", "BVEST", "TOKEN_URI", 0, 0, address(0), new address[](0)
             ),
             governanceFactory: IGovernanceFactory(governanceFactory),
-            governanceFactoryData: abi.encode("Bundler Vesting Test", uint48(7200), uint32(50_400), uint256(0)),
+            governanceFactoryData: abi.encode("Bundler Vesting Test", uint48(1 days), uint32(7 days), uint256(0)),
             poolInitializer: IPoolInitializer(initializer),
             poolInitializerData: abi.encode(initData),
             liquidityMigrator: ILiquidityMigrator(liquidityMigrator),

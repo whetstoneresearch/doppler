@@ -18,6 +18,7 @@ history generator.
 | Document                                                                           | Notes                                                       |
 | ---------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | [`docs/UniswapV4MulticurveInitializer.md`](docs/UniswapV4MulticurveInitializer.md) | Legacy Uniswap V4 multicurve pool initializer documentation |
+| [`docs/RehypeDopplerHookMigrator.md`](docs/RehypeDopplerHookMigrator.md) | Archived migrator-side Rehype hook documentation |
 
 ## Legacy Module Families
 
@@ -29,6 +30,9 @@ history generator.
 | `CloneERC20`, `CloneERC20Factory`, `CloneERC20Votes`, `CloneERC20VotesFactory`, `CloneDERC20VotesV2`, `CloneDERC20VotesV2Factory`, `DERC20`, `DERC2080`, `TokenFactory`, `TokenFactory80`                                        | Use `DopplerERC20V1Factory` or `DN404Factory`                                        |
 | `ScheduledLaunchDopplerHook`                                                                                                                                                                                                     | Use the current Doppler Hook interfaces and approved hook implementations            |
 | `StreamableFeesLocker`                                                                                                                                                                                                           | Use `StreamableFeesLockerV2`                                                         |
+| `TopUpDistributor`, legacy `ProceedsSplitter`                                                                                                                                                                                     | Current migrators distribute configured proceeds directly; do not use external top-ups |
+| `RehypeDopplerHookMigrator` | Deprecated; `DopplerHookMigrator` and `RehypeDopplerHookInitializer` remain active |
+| `SwapRestrictorDopplerHook` | Deprecated; do not use for new integrations |
 
 The shared `Multicurve` library remains in active `src/` code where current
 modules still depend on it; the legacy status applies to the legacy

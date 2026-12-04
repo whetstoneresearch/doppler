@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { Bundler } from "src/Bundler.sol";
 import { RehypeDopplerHookInitializer } from "src/dopplerHooks/RehypeDopplerHookInitializer.sol";
@@ -27,7 +28,8 @@ abstract contract DeployRehypeDopplerHookInitializer is DeployBase {
     ) internal returns (address rehypeDopplerHookInitializer) {
         address poolManager = context.config.get(context.chainId, "uniswap_v4_pool_manager").toAddress();
         bytes memory initCode = abi.encodePacked(
-            type(RehypeDopplerHookInitializer).creationCode, abi.encode(dopplerHookInitializer, poolManager, bundler)
+            vm.getCode("src/dopplerHooks/RehypeDopplerHookInitializer.sol:RehypeDopplerHookInitializer"),
+            abi.encode(dopplerHookInitializer, poolManager, bundler)
         );
 
         bool alreadyDeployed;
@@ -90,6 +92,12 @@ contract DeployRehypeDopplerHookInitializerScriptEthereum is DeployRehypeDoppler
     }
 }
 
+contract DeployRehypeDopplerHookInitializerScriptBsc is DeployRehypeDopplerHookInitializerScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployRehypeDopplerHookInitializerScriptMonad is DeployRehypeDopplerHookInitializerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -99,6 +107,12 @@ contract DeployRehypeDopplerHookInitializerScriptMonad is DeployRehypeDopplerHoo
 contract DeployRehypeDopplerHookInitializerScriptRobinhood is DeployRehypeDopplerHookInitializerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployRehypeDopplerHookInitializerScriptArc is DeployRehypeDopplerHookInitializerScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -117,5 +131,13 @@ contract DeployRehypeDopplerHookInitializerScriptArbitrum is DeployRehypeDoppler
 contract DeployRehypeDopplerHookInitializerScriptBaseSepolia is DeployRehypeDopplerHookInitializerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployRehypeDopplerHookInitializerScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets(
+            "script/deploy/DeployRehypeDopplerHookInitializer.s.sol:DeployRehypeDopplerHookInitializerScript"
+        );
     }
 }

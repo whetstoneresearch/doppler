@@ -2,25 +2,25 @@
 pragma solidity ^0.8.13;
 
 import { ERC20 } from "@solmate/tokens/ERC20.sol";
+import { IUniswapV3Factory } from "@v3-core/interfaces/IUniswapV3Factory.sol";
 import { Deployers } from "@v4-core-test/utils/Deployers.sol";
 import { IPoolManager } from "@v4-core/interfaces/IPoolManager.sol";
 import { Hooks } from "@v4-core/libraries/Hooks.sol";
 import { StateLibrary } from "@v4-core/libraries/StateLibrary.sol";
 import { TickMath } from "@v4-core/libraries/TickMath.sol";
 import { PoolSwapTest } from "@v4-core/test/PoolSwapTest.sol";
-import { BalanceDelta, BalanceDeltaLibrary, toBalanceDelta } from "@v4-core/types/BalanceDelta.sol";
+import { BalanceDelta, BalanceDeltaLibrary } from "@v4-core/types/BalanceDelta.sol";
 import { Currency } from "@v4-core/types/Currency.sol";
 import { PoolKey } from "@v4-core/types/PoolKey.sol";
 
 import { LPFeeLibrary } from "@v4-core/libraries/LPFeeLibrary.sol";
 import { Airlock, CreateParams, ModuleState } from "src/Airlock.sol";
-import { TopUpDistributor } from "src/TopUpDistributor.sol";
-import { ON_AFTER_SWAP_FLAG, ON_INITIALIZATION_FLAG } from "src/base/BaseDopplerHookMigrator.sol";
-import { RehypeDopplerHookInitializer } from "src/dopplerHooks/RehypeDopplerHookInitializer.sol";
-import { RehypeDopplerHookMigrator } from "src/dopplerHooks/RehypeDopplerHookMigrator.sol";
-import { InsufficientAmountLeft, SwapRestrictorDopplerHook } from "src/dopplerHooks/SwapRestrictorDopplerHook.sol";
+
+import { ON_INITIALIZATION_FLAG } from "src/base/BaseDopplerHookMigrator.sol";
+import { LaunchpadGovernanceFactory } from "src/governance/LaunchpadGovernanceFactory.sol";
 import { NoOpGovernanceFactory } from "src/governance/NoOpGovernanceFactory.sol";
 import { DopplerHookInitializer, InitData, PoolStatus } from "src/initializers/DopplerHookInitializer.sol";
+import { LockableUniswapV3Initializer } from "src/initializers/LockableUniswapV3Initializer.sol";
 import { Curve } from "src/libraries/Multicurve.sol";
 import { StreamableFeesLockerV2 } from "src/lockers/StreamableFeesLockerV2.sol";
 import {
@@ -31,7 +31,6 @@ import {
 } from "src/migrators/DopplerHookMigrator.sol";
 import { DopplerERC20V1Factory } from "src/tokens/DopplerERC20V1Factory.sol";
 import { BeneficiaryData } from "src/types/BeneficiaryData.sol";
-import { FeeDistributionInfo, FeeRoutingMode, MigratorInitData as RehypeInitData } from "src/types/RehypeTypes.sol";
 import { WAD } from "src/types/Wad.sol";
 import { dopplerERC20V1FactoryData } from "test/shared/DopplerERC20V1FactoryHelper.sol";
 
@@ -47,10 +46,6 @@ contract DopplerHookMigratorIntegrationTest is Deployers {
     NoOpGovernanceFactory public governanceFactory;
     StreamableFeesLockerV2 public locker;
     DopplerHookMigrator public migrator;
-    TopUpDistributor public topUpDistributor;
-    RehypeDopplerHookInitializer public rehypeHook;
-    RehypeDopplerHookMigrator public rehypeHookMigrator;
-    SwapRestrictorDopplerHook public swapRestrictorHook;
 
     function setUp() public {
         deployFreshManagerAndRouters();
@@ -71,21 +66,12 @@ contract DopplerHookMigratorIntegrationTest is Deployers {
         deployCodeTo("DopplerHookInitializer", abi.encode(address(airlock), address(manager)), address(initializer));
 
         locker = new StreamableFeesLockerV2(IPoolManager(address(manager)), AIRLOCK_OWNER);
-        topUpDistributor = new TopUpDistributor(address(airlock));
 
         uint256 hookFlags = Hooks.BEFORE_INITIALIZE_FLAG | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG
             | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG;
         address migratorHookAddress = address(uint160(hookFlags) ^ (0x4444 << 144));
         migrator = DopplerHookMigrator(payable(migratorHookAddress));
-        deployCodeTo(
-            "DopplerHookMigrator",
-            abi.encode(address(airlock), address(manager), locker, topUpDistributor),
-            migratorHookAddress
-        );
-
-        rehypeHook = new RehypeDopplerHookInitializer(address(migrator), manager, address(0));
-        rehypeHookMigrator = new RehypeDopplerHookMigrator(migrator, manager);
-        swapRestrictorHook = new SwapRestrictorDopplerHook(address(migrator));
+        deployCodeTo("DopplerHookMigrator", abi.encode(address(airlock), address(manager), locker), migratorHookAddress);
 
         address[] memory modules = new address[](4);
         modules[0] = address(tokenFactory);
@@ -102,7 +88,6 @@ contract DopplerHookMigratorIntegrationTest is Deployers {
         vm.startPrank(AIRLOCK_OWNER);
         airlock.setModuleState(modules, states);
         locker.approveMigrator(address(migrator));
-        topUpDistributor.setPullUp(address(migrator), true);
         vm.stopPrank();
     }
 
@@ -148,128 +133,146 @@ contract DopplerHookMigratorIntegrationTest is Deployers {
         assertEq(startDate > 0, true);
     }
 
-    function test_fullFlow_CreateAndMigrate_WithRehypeHook() public {
-        address[] memory dopplerHooks = new address[](1);
-        uint256[] memory flags = new uint256[](1);
-        dopplerHooks[0] = address(rehypeHookMigrator);
-        flags[0] = ON_INITIALIZATION_FLAG | ON_AFTER_SWAP_FLAG;
+    function test_fullFlow_CreateMigrateCollectAndRecipientUnlock() public {
+        LaunchpadGovernanceFactory launchpadGovernanceFactory = new LaunchpadGovernanceFactory();
+        address[] memory modules = new address[](1);
+        modules[0] = address(launchpadGovernanceFactory);
+        ModuleState[] memory states = new ModuleState[](1);
+        states[0] = ModuleState.GovernanceFactory;
         vm.prank(AIRLOCK_OWNER);
-        migrator.setDopplerHookState(dopplerHooks, flags);
+        airlock.setModuleState(modules, states);
 
-        bytes memory initData = _defaultPoolInitializerData();
-        bytes memory rehypeData = abi.encode(
-            RehypeInitData({
-                numeraire: address(0),
-                buybackDst: address(0xBEEF),
-                customFee: 3000,
-                feeRoutingMode: FeeRoutingMode.DirectBuyback,
-                feeDistributionInfo: FeeDistributionInfo({
-                    assetFeesToAssetBuybackWad: 0.2e18,
-                    assetFeesToNumeraireBuybackWad: 0.2e18,
-                    assetFeesToBeneficiaryWad: 0.3e18,
-                    assetFeesToLpWad: 0.3e18,
-                    numeraireFeesToAssetBuybackWad: 0.2e18,
-                    numeraireFeesToNumeraireBuybackWad: 0.2e18,
-                    numeraireFeesToBeneficiaryWad: 0.3e18,
-                    numeraireFeesToLpWad: 0.3e18
-                })
-            })
-        );
-        bytes memory migratorData = _defaultMigratorData(false, address(rehypeHookMigrator), rehypeData);
-        bytes memory tokenFactoryData = _defaultTokenFactoryData();
-
-        (address asset,,,,) = airlock.create(
+        address recipient = makeAddr("Recipient");
+        (address asset,,, address timelock,) = airlock.create(
             CreateParams({
                 initialSupply: 1e23,
                 numTokensToSell: 1e23,
                 numeraire: address(0),
                 tokenFactory: tokenFactory,
-                tokenFactoryData: tokenFactoryData,
-                governanceFactory: governanceFactory,
-                governanceFactoryData: new bytes(0),
+                tokenFactoryData: _defaultTokenFactoryData(),
+                governanceFactory: launchpadGovernanceFactory,
+                governanceFactoryData: abi.encode(recipient),
                 poolInitializer: initializer,
-                poolInitializerData: initData,
+                poolInitializerData: _defaultPoolInitializerData(),
                 liquidityMigrator: migrator,
-                liquidityMigratorData: migratorData,
+                liquidityMigratorData: _defaultMigratorData(false, address(0), new bytes(0)),
                 integrator: address(0),
-                salt: bytes32(uint256(10))
+                salt: bytes32(uint256(2))
             })
         );
+        assertEq(timelock, recipient, "Launchpad recipient should be the stream recipient");
 
         _swapOnInitializerPool(asset);
         airlock.migrate(asset);
 
-        _swapOnMigrationPool(asset);
-
         (, PoolKey memory poolKey,,,,,,) = migrator.getAssetData(address(0), asset);
-        (,, uint128 beneficiaryFees0, uint128 beneficiaryFees1, uint128 airlockOwnerFees0, uint128 airlockOwnerFees1,) =
-            rehypeHookMigrator.getHookFees(poolKey.toId());
-        assertTrue(
-            beneficiaryFees0 + beneficiaryFees1 + airlockOwnerFees0 + airlockOwnerFees1 > 0,
-            "Rehype hook should accrue fees"
-        );
+        (,, uint32 startDate, uint32 lockDuration, bool isUnlocked) = locker.streams(poolKey.toId());
+        assertFalse(isUnlocked, "Migrated position should start locked");
+
+        vm.warp(uint256(startDate) + uint256(lockDuration));
+        vm.prank(BENEFICIARY_1);
+        locker.collectFees(poolKey.toId());
+        (,,,, isUnlocked) = locker.streams(poolKey.toId());
+        assertFalse(isUnlocked, "Fee collection should not unlock migrated liquidity");
+
+        uint256 recipientBalance0 = poolKey.currency0.balanceOf(recipient);
+        uint256 recipientBalance1 = poolKey.currency1.balanceOf(recipient);
+        vm.prank(recipient);
+        locker.unlock(poolKey.toId());
+
+        (,,,, isUnlocked) = locker.streams(poolKey.toId());
+        assertTrue(isUnlocked, "Recipient should unlock migrated liquidity");
+        assertGt(poolKey.currency0.balanceOf(recipient), recipientBalance0, "Recipient should receive currency0");
+        assertGt(poolKey.currency1.balanceOf(recipient), recipientBalance1, "Recipient should receive currency1");
     }
 
-    function test_fullFlow_CreateAndMigrate_WithSwapRestrictorHook() public {
-        address[] memory dopplerHooks = new address[](1);
-        uint256[] memory flags = new uint256[](1);
-        dopplerHooks[0] = address(swapRestrictorHook);
-        flags[0] = ON_INITIALIZATION_FLAG;
+    function test_fullFlow_LockableV3BoundaryExitMigratesOneSided() public {
+        LockableUniswapV3Initializer lockableInitializer =
+            new LockableUniswapV3Initializer(address(airlock), IUniswapV3Factory(address(1)));
+        LaunchpadGovernanceFactory launchpadGovernanceFactory = new LaunchpadGovernanceFactory();
+
+        address[] memory modules = new address[](2);
+        modules[0] = address(lockableInitializer);
+        modules[1] = address(launchpadGovernanceFactory);
+        ModuleState[] memory states = new ModuleState[](2);
+        states[0] = ModuleState.PoolInitializer;
+        states[1] = ModuleState.GovernanceFactory;
         vm.prank(AIRLOCK_OWNER);
-        migrator.setDopplerHookState(dopplerHooks, flags);
+        airlock.setModuleState(modules, states);
 
-        address allowedBuyer = makeAddr("AllowedBuyer");
-        address[] memory approved = new address[](1);
-        approved[0] = allowedBuyer;
-        bytes memory hookData = abi.encode(approved, uint256(1 ether));
+        address sourcePool = makeAddr("SourcePool");
+        vm.mockCall(
+            address(lockableInitializer),
+            abi.encodeWithSelector(LockableUniswapV3Initializer.initialize.selector),
+            abi.encode(sourcePool)
+        );
 
-        bytes memory initData = _defaultPoolInitializerData();
-        bytes memory migratorData = _defaultMigratorData(false, address(swapRestrictorHook), hookData);
-        bytes memory tokenFactoryData = _defaultTokenFactoryData();
+        BeneficiaryData[] memory beneficiaries = new BeneficiaryData[](2);
+        beneficiaries[0] = BeneficiaryData({ beneficiary: BENEFICIARY_1, shares: 0.95e18 });
+        beneficiaries[1] = BeneficiaryData({ beneficiary: AIRLOCK_OWNER, shares: 0.05e18 });
+        bytes memory migratorData = abi.encode(
+            uint24(3000),
+            false,
+            int24(10),
+            uint32(30 days),
+            beneficiaries,
+            address(0),
+            new bytes(0),
+            address(0),
+            uint256(0)
+        );
 
-        (address asset,,,,) = airlock.create(
+        address recipient = makeAddr("BoundaryRecipient");
+        (address asset, address pool,,,) = airlock.create(
             CreateParams({
                 initialSupply: 1e23,
                 numTokensToSell: 1e23,
                 numeraire: address(0),
                 tokenFactory: tokenFactory,
-                tokenFactoryData: tokenFactoryData,
-                governanceFactory: governanceFactory,
-                governanceFactoryData: new bytes(0),
-                poolInitializer: initializer,
-                poolInitializerData: initData,
+                tokenFactoryData: _defaultTokenFactoryData(),
+                governanceFactory: launchpadGovernanceFactory,
+                governanceFactoryData: abi.encode(recipient),
+                poolInitializer: lockableInitializer,
+                poolInitializerData: new bytes(0),
                 liquidityMigrator: migrator,
                 liquidityMigratorData: migratorData,
                 integrator: address(0),
-                salt: bytes32(uint256(12))
+                salt: bytes32(uint256(3))
             })
         );
+        assertEq(pool, sourcePool, "Airlock should store the Lockable V3 source pool");
 
-        _swapOnInitializerPool(asset);
+        uint128 balance0 = 1e24;
+        uint128 balance1 = 1e24;
+        int24 currentTick = TickMath.minUsableTick(10) + 10;
+        vm.mockCall(
+            address(lockableInitializer),
+            abi.encodeCall(lockableInitializer.exitLiquidity, (sourcePool)),
+            abi.encode(
+                TickMath.getSqrtPriceAtTick(currentTick), address(0), uint128(0), balance0, asset, uint128(0), balance1
+            )
+        );
+        deal(address(airlock), balance0);
+        deal(asset, address(airlock), balance1);
+
+        uint256 recipientEthBalance = recipient.balance;
+        uint256 recipientAssetBalance = ERC20(asset).balanceOf(recipient);
         airlock.migrate(asset);
 
         (, PoolKey memory poolKey,,,,,,) = migrator.getAssetData(address(0), asset);
-        assertEq(swapRestrictorHook.amountLeftOf(poolKey.toId(), allowedBuyer), 1 ether);
-
-        bool isToken0 = asset == Currency.unwrap(poolKey.currency0);
-        BalanceDelta delta = toBalanceDelta(
-            isToken0 ? int128(uint128(0.01 ether)) : int128(0), isToken0 ? int128(0) : int128(uint128(0.01 ether))
+        (,, uint32 startDate,, bool isUnlocked) = locker.streams(poolKey.toId());
+        assertGt(startDate, 0, "Boundary migration should create a locker stream");
+        assertFalse(isUnlocked, "Boundary migration should remain locked");
+        assertEq(recipient.balance, recipientEthBalance, "Migration should not push unused native currency");
+        assertEq(
+            ERC20(asset).balanceOf(recipient), recipientAssetBalance, "Migration should not push unused asset currency"
         );
-        IPoolManager.SwapParams memory swapParams = IPoolManager.SwapParams({
-            zeroForOne: !isToken0, amountSpecified: -int256(0.01 ether), sqrtPriceLimitX96: 0
-        });
 
-        vm.prank(address(migrator));
-        swapRestrictorHook.onSwap(allowedBuyer, poolKey, swapParams, delta, new bytes(0));
-
-        assertLt(swapRestrictorHook.amountLeftOf(poolKey.toId(), allowedBuyer), 1 ether);
-
-        address unapproved = makeAddr("Unapproved");
-        vm.prank(address(migrator));
-        vm.expectRevert(
-            abi.encodeWithSelector(InsufficientAmountLeft.selector, poolKey.toId(), unapproved, 0.01 ether, 0)
+        vm.prank(recipient);
+        migrator.claimMigrationRefund(poolKey.toId(), recipient);
+        assertEq(
+            ERC20(asset).balanceOf(recipient) - recipientAssetBalance, balance1, "Recipient should claim unused asset"
         );
-        swapRestrictorHook.onSwap(unapproved, poolKey, swapParams, delta, new bytes(0));
     }
 
     function test_fullFlow_CreateAndMigrate_DynamicFee() public {
@@ -408,15 +411,16 @@ contract DopplerHookMigratorIntegrationTest is Deployers {
     }
 
     function test_fullFlow_Migrate_RevertIfHookDisabledAfterInitialize() public {
+        address dopplerHook = makeAddr("DopplerHook");
         address[] memory dopplerHooks = new address[](1);
         uint256[] memory flags = new uint256[](1);
-        dopplerHooks[0] = address(rehypeHookMigrator);
-        flags[0] = ON_INITIALIZATION_FLAG | ON_AFTER_SWAP_FLAG;
+        dopplerHooks[0] = dopplerHook;
+        flags[0] = ON_INITIALIZATION_FLAG;
         vm.prank(AIRLOCK_OWNER);
         migrator.setDopplerHookState(dopplerHooks, flags);
 
         bytes memory initData = _defaultPoolInitializerData();
-        bytes memory migratorData = _defaultMigratorData(false, address(rehypeHookMigrator), _defaultRehypeData());
+        bytes memory migratorData = _defaultMigratorData(false, dopplerHook, new bytes(0));
         bytes memory tokenFactoryData = _defaultTokenFactoryData();
 
         (address asset,,,,) = airlock.create(
@@ -592,125 +596,6 @@ contract DopplerHookMigratorIntegrationTest is Deployers {
         assertGt(startDate, 0);
     }
 
-    function test_fullFlow_CreateAndMigrate_WithRehypeHookAndSplit() public {
-        address[] memory dopplerHooks = new address[](1);
-        uint256[] memory flags = new uint256[](1);
-        dopplerHooks[0] = address(rehypeHookMigrator);
-        flags[0] = ON_INITIALIZATION_FLAG | ON_AFTER_SWAP_FLAG;
-        vm.prank(AIRLOCK_OWNER);
-        migrator.setDopplerHookState(dopplerHooks, flags);
-
-        uint24 customFee = 3000;
-        uint256 proceedsShare = 0.1e18;
-        address buybackDst = address(0xBEEF);
-
-        bytes memory initData = _defaultPoolInitializerData();
-        bytes memory rehypeData = abi.encode(
-            RehypeInitData({
-                numeraire: address(0),
-                buybackDst: buybackDst,
-                customFee: customFee,
-                feeRoutingMode: FeeRoutingMode.DirectBuyback,
-                feeDistributionInfo: FeeDistributionInfo({
-                    assetFeesToAssetBuybackWad: 0.2e18,
-                    assetFeesToNumeraireBuybackWad: 0.2e18,
-                    assetFeesToBeneficiaryWad: 0.3e18,
-                    assetFeesToLpWad: 0.3e18,
-                    numeraireFeesToAssetBuybackWad: 0.2e18,
-                    numeraireFeesToNumeraireBuybackWad: 0.2e18,
-                    numeraireFeesToBeneficiaryWad: 0.3e18,
-                    numeraireFeesToLpWad: 0.3e18
-                })
-            })
-        );
-        bytes memory migratorData =
-            _splitMigratorData(false, address(rehypeHookMigrator), rehypeData, PROCEEDS_RECIPIENT, proceedsShare);
-        bytes memory tokenFactoryData = _defaultTokenFactoryData();
-
-        (address asset,, address timelock,,) = airlock.create(
-            CreateParams({
-                initialSupply: 1e23,
-                numTokensToSell: 1e23,
-                numeraire: address(0),
-                tokenFactory: tokenFactory,
-                tokenFactoryData: tokenFactoryData,
-                governanceFactory: governanceFactory,
-                governanceFactoryData: new bytes(0),
-                poolInitializer: initializer,
-                poolInitializerData: initData,
-                liquidityMigrator: migrator,
-                liquidityMigratorData: migratorData,
-                integrator: address(0),
-                salt: bytes32(uint256(11))
-            })
-        );
-
-        (address storedRecipient,, uint256 storedShare) = migrator.splitConfigurationOf(address(0), asset);
-        assertEq(storedRecipient, PROCEEDS_RECIPIENT);
-        assertEq(storedShare, proceedsShare);
-
-        uint256 recipientBalanceBefore = PROCEEDS_RECIPIENT.balance;
-
-        _swapOnInitializerPool(asset);
-        airlock.migrate(asset);
-
-        (, PoolKey memory poolKey,,,,,, MigratorStatus migratorStatus) = migrator.getAssetData(address(0), asset);
-        assertEq(uint8(migratorStatus), uint8(MigratorStatus.Locked), "Pool should be Locked after migrate");
-
-        (address storedAsset, address storedNumeraire, address storedBuybackDst) =
-            rehypeHookMigrator.getPoolInfo(poolKey.toId());
-        assertEq(storedAsset, asset, "Rehype hook should store the migrated asset");
-        assertEq(storedNumeraire, address(0), "Rehype hook should store the migrated numeraire");
-        assertEq(storedBuybackDst, buybackDst, "Rehype hook should store the configured buyback destination");
-
-        (
-            uint256 assetFeesToAssetBuybackWad,
-            uint256 assetFeesToNumeraireBuybackWad,
-            uint256 assetFeesToBeneficiaryWad,
-            uint256 assetFeesToLpWad,
-            uint256 numeraireFeesToAssetBuybackWad,
-            uint256 numeraireFeesToNumeraireBuybackWad,
-            uint256 numeraireFeesToBeneficiaryWad,
-            uint256 numeraireFeesToLpWad
-        ) = rehypeHookMigrator.getFeeDistributionInfo(poolKey.toId());
-
-        assertEq(assetFeesToAssetBuybackWad, 0.2e18);
-        assertEq(assetFeesToNumeraireBuybackWad, 0.2e18);
-        assertEq(assetFeesToBeneficiaryWad, 0.3e18);
-        assertEq(assetFeesToLpWad, 0.3e18);
-        assertEq(numeraireFeesToAssetBuybackWad, 0.2e18);
-        assertEq(numeraireFeesToNumeraireBuybackWad, 0.2e18);
-        assertEq(numeraireFeesToBeneficiaryWad, 0.3e18);
-        assertEq(numeraireFeesToLpWad, 0.3e18);
-        assertEq(uint8(rehypeHookMigrator.getFeeRoutingMode(poolKey.toId())), uint8(FeeRoutingMode.DirectBuyback));
-
-        (,,,,,, uint24 storedCustomFee) = rehypeHookMigrator.getHookFees(poolKey.toId());
-        assertEq(storedCustomFee, customFee, "Rehype hook should store the configured custom fee");
-
-        assertGt(
-            PROCEEDS_RECIPIENT.balance - recipientBalanceBefore,
-            0,
-            "Proceeds recipient should receive a split during migration"
-        );
-
-        (PoolKey memory streamKey, address streamRecipient, uint32 startDate, uint32 lockDuration, bool isUnlocked) =
-            locker.streams(poolKey.toId());
-        assertEq(address(streamKey.hooks), address(migrator));
-        assertEq(streamRecipient, timelock);
-        assertEq(lockDuration, 30 days);
-        assertEq(isUnlocked, false);
-        assertGt(startDate, 0);
-
-        _swapOnMigrationPool(asset);
-
-        (,, uint128 beneficiaryFees0, uint128 beneficiaryFees1, uint128 airlockOwnerFees0, uint128 airlockOwnerFees1,) =
-            rehypeHookMigrator.getHookFees(poolKey.toId());
-        assertTrue(
-            beneficiaryFees0 + beneficiaryFees1 + airlockOwnerFees0 + airlockOwnerFees1 > 0,
-            "Rehype hook should still accrue post-migration fees when a split is configured"
-        );
-    }
-
     function _defaultTokenFactoryData() internal pure returns (bytes memory) {
         return dopplerERC20V1FactoryData(
             "Doppler Hook Migrator Test Token", "DHMT", "TOKEN_URI", 0, 0, address(0), new address[](0)
@@ -731,27 +616,6 @@ contract DopplerHookMigratorIntegrationTest is Deployers {
                 onInitializationDopplerHookCalldata: new bytes(0),
                 graduationDopplerHookCalldata: new bytes(0),
                 farTick: 160_000
-            })
-        );
-    }
-
-    function _defaultRehypeData() internal pure returns (bytes memory) {
-        return abi.encode(
-            RehypeInitData({
-                numeraire: address(0),
-                buybackDst: address(0xBEEF),
-                customFee: 3000,
-                feeRoutingMode: FeeRoutingMode.DirectBuyback,
-                feeDistributionInfo: FeeDistributionInfo({
-                    assetFeesToAssetBuybackWad: 0.2e18,
-                    assetFeesToNumeraireBuybackWad: 0.2e18,
-                    assetFeesToBeneficiaryWad: 0.3e18,
-                    assetFeesToLpWad: 0.3e18,
-                    numeraireFeesToAssetBuybackWad: 0.2e18,
-                    numeraireFeesToNumeraireBuybackWad: 0.2e18,
-                    numeraireFeesToBeneficiaryWad: 0.3e18,
-                    numeraireFeesToLpWad: 0.3e18
-                })
             })
         );
     }
@@ -911,35 +775,6 @@ contract DopplerHookMigratorIntegrationTest is Deployers {
 
             swapRouter.swap(poolKey, sellParams, PoolSwapTest.TestSettings(false, false), new bytes(0));
         }
-    }
-
-    function _swapOnMigrationPool(address asset) internal {
-        _swapOnMigrationPoolFor(asset, address(this), 0.1 ether);
-    }
-
-    function _swapOnMigrationPoolFor(address asset, address payer, uint256 swapAmount) internal {
-        (, PoolKey memory poolKey,,,,,,) = migrator.getAssetData(address(0), asset);
-
-        bool isToken0 = asset == Currency.unwrap(poolKey.currency0);
-        IPoolManager.SwapParams memory swapParams = IPoolManager.SwapParams({
-            zeroForOne: !isToken0,
-            amountSpecified: -int256(swapAmount),
-            sqrtPriceLimitX96: !isToken0 ? TickMath.MIN_SQRT_PRICE + 1 : TickMath.MAX_SQRT_PRICE - 1
-        });
-
-        if (Currency.unwrap(poolKey.currency0) == address(0) || Currency.unwrap(poolKey.currency1) == address(0)) {
-            deal(payer, swapAmount);
-            vm.prank(payer);
-            swapRouter.swap{ value: swapAmount }(poolKey, swapParams, PoolSwapTest.TestSettings(false, false), "");
-            return;
-        }
-
-        address inputToken = isToken0 ? Currency.unwrap(poolKey.currency1) : Currency.unwrap(poolKey.currency0);
-        deal(inputToken, payer, swapAmount);
-        vm.prank(payer);
-        ERC20(inputToken).approve(address(swapRouter), swapAmount);
-        vm.prank(payer);
-        swapRouter.swap(poolKey, swapParams, PoolSwapTest.TestSettings(false, false), "");
     }
 
     function _pickFeeTier(uint256 feeSeed) internal pure returns (uint24) {

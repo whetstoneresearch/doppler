@@ -17,7 +17,7 @@ import {
     SetModuleState,
     WrongModuleState
 } from "src/Airlock.sol";
-import { TopUpDistributor } from "src/TopUpDistributor.sol";
+
 import { GovernanceFactory } from "src/governance/GovernanceFactory.sol";
 import { InitData, LockableUniswapV3Initializer } from "src/initializers/LockableUniswapV3Initializer.sol";
 import { DopplerDeployer, UniswapV4Initializer } from "src/initializers/UniswapV4Initializer.sol";
@@ -92,7 +92,6 @@ contract AirlockTest is Test, Deployers {
     LockableUniswapV3Initializer uniswapV3Initializer;
     GovernanceFactory governanceFactory;
     UniswapV2MigratorSplit uniswapV2LiquidityMigrator;
-    TopUpDistributor topUpDistributor;
 
     function setUp() public {
         vm.createSelectFork(vm.envString("ETH_MAINNET_RPC_URL"), 21_093_509);
@@ -108,10 +107,8 @@ contract AirlockTest is Test, Deployers {
             address(airlock), IUniswapV3Factory(0x1F98431c8aD98523631AE4a59f267346ea31F984)
         );
         governanceFactory = new GovernanceFactory(address(airlock));
-        topUpDistributor = new TopUpDistributor(address(airlock));
-        uniswapV2LiquidityMigrator = new UniswapV2MigratorSplit(
-            address(airlock), IUniswapV2Factory(UNISWAP_V2_FACTORY_MAINNET), topUpDistributor, WETH_MAINNET
-        );
+        uniswapV2LiquidityMigrator =
+            new UniswapV2MigratorSplit(address(airlock), IUniswapV2Factory(UNISWAP_V2_FACTORY_MAINNET), WETH_MAINNET);
 
         address[] memory modules = new address[](5);
         modules[0] = address(tokenFactory);
@@ -416,7 +413,7 @@ contract AirlockTest is Test, Deployers {
     function test_create_DeploysOnUniswapV3() public {
         bytes memory tokenFactoryData =
             dopplerERC20V1FactoryData(DEFAULT_TOKEN_NAME, DEFAULT_TOKEN_SYMBOL, "", 0, 0, address(0), new address[](0));
-        bytes memory governanceFactoryData = abi.encode(DEFAULT_TOKEN_NAME, 7200, 50_400, 0);
+        bytes memory governanceFactoryData = abi.encode(DEFAULT_TOKEN_NAME, 1 days, 7 days, 0);
         bytes memory poolInitializerData = abi.encode(
             InitData({
                 fee: uint24(3000),

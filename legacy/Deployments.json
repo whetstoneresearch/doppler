@@ -7,7 +7,9 @@
     "CloneERC20Votes": "0xa8d0e8036d3fae21c7af075ad41942bc1f807cdf",
     "CloneERC20VotesFactory": "0x5a92bffbc01ea0396a9c7d4154d36d4eaf2e483e",
     "RehypeDopplerHook": "0x3ec4798a9b11e8243a8db99687f7a23597b96623",
+    "RehypeDopplerHookMigrator": "0x660740d7d6fb2c8998fa3fff459cceb9ac12c84b",
     "StreamableFeesLocker": "0xe24fc2f7191e850e2d4514abb4d39305b1871ec6",
+    "TopUpDistributor": "0x435312320c0330b1999746753551cdfbd83ad814",
     "UniswapV2Migrator": "0x765875bff87614ce0581ee73b9fa663b71f3dff2",
     "UniswapV4Migrator": "0x0820a4d0173c17ece283f7bdaaf0f8876eb205f5",
     "UniswapV4MigratorHook": "0x4053d4fa966cbdcc20ec62070ac8814de8bee500",
@@ -15,6 +17,9 @@
     "UniswapV4MigratorSplitHook": "0x103ab8804e66bc272840940cba0ad34729c4e500",
     "UniswapV4ScheduledMulticurveInitializer": "0xf84378c9f39e0ff267f3101c88773359c5393876",
     "UniswapV4ScheduledMulticurveInitializerHook": "0xc6a562cb5cbfa29bcb1bdccf903b8b8f2e4a2dc0"
+  },
+  "56": {
+    "SwapRestrictorDopplerHook": "0xc8b56e57c592f542574ecd4293082de856d67a58"
   },
   "130": {
     "Airlock": "0x77ebfbae15ad200758e9e2e61597c0b07d731254",
@@ -38,9 +43,11 @@
     "CloneDERC20VotesV2": "0x4bbfed1c27cde12ef6638251d81ab4e3be7556b7",
     "CloneDERC20VotesV2Factory": "0x16f5acb64f4fa17296e942c51d3395adc318f9e1",
     "RehypeDopplerHook": "0x97cad5684fb7cc2bed9a9b5ebfba67138f4f2503",
+    "RehypeDopplerHookMigrator": "0x660740d7d6fb2c8998fa3fff459cceb9ac12c84b",
     "StreamableFeesLocker": "0x63f8c8f9befaab2facd7ece0b0242f78b920ee90",
     "TokenFactory": "0xaa47d2977d622dbdfd33eef6a8276727c52eb4e5",
     "TokenFactory80": "0xf0b5141dd9096254b2ca624dff26024f46087229",
+    "TopUpDistributor": "0x435312320c0330b1999746753551cdfbd83ad814",
     "UniswapV2Migrator": "0x136191b46478cab023cbc01a36160c4aad81677a",
     "UniswapV4Migrator": "0x44bf742e57cd8cf23abbc8dab2c44e2a3228356e",
     "UniswapV4MigratorHook": "0x3e4c689bbf33b37106ebc13db8aa5bf13a25e500",
@@ -77,6 +84,11 @@
     "NoOpGovernanceFactory": "0xddAE8B3eD08184682f7Bc32B74d943cEEfEab638",
     "NoOpMigrator": "0x233A71A7bB928b1357A1Ebf454298320989Ca5B5"
   },
+  "4663": {
+    "RehypeDopplerHookMigrator": "0x660740d7d6fb2c8998fa3fff459cceb9ac12c84b",
+    "SwapRestrictorDopplerHook": "0xc16c826f75338a5ea626f94f8992191b4ce5aba2",
+    "TopUpDistributor": "0x46adee7595d48b1ec53090e9bc78e1e69fa0ef06"
+  },
   "4801": {
     "Airlock": "0x5f3ba43d44375286296cb85f1ea2ebfa25dde731",
     "GovernanceFactory": "0x136191b46478cab023cbc01a36160c4aad81677a",
@@ -96,9 +108,11 @@
     "DecayMulticurveInitializer": "0xd59ce43e53d69f190e15d9822fb4540dccc91178",
     "DecayMulticurveInitializerHook": "0xbb7784a4d481184283ed89619a3e3ed143e1adc0",
     "RehypeDopplerHook": "0x3ec4798a9b11e8243a8db99687f7a23597b96623",
+    "RehypeDopplerHookMigrator": "0x660740d7d6fb2c8998fa3fff459cceb9ac12c84b",
     "StreamableFeesLocker": "0x0a00775d71a42cd33d62780003035e7f5b47bd3a",
     "TokenFactory": "0x4225c632b62622bd7b0a3ec9745c0a866ff94f6f",
     "TokenFactory80": "0xf0b5141dd9096254b2ca624dff26024f46087229",
+    "TopUpDistributor": "0x435312320c0330b1999746753551cdfbd83ad814",
     "UniswapV2Migrator": "0x5F3bA43D44375286296Cb85F1EA2EBfa25dde731",
     "UniswapV3Initializer": "0xaA47D2977d622DBdFD33eeF6a8276727c52EB4e5",
     "UniswapV4Migrator": "0xd3b4cf7fd24381e90a4f012fc6c5976b87b9b3ce",
@@ -134,6 +148,11 @@
     "UniswapV4MulticurveInitializerHook": "0xfaf16d11737e6552156dd328cd26c530e1da2d40",
     "WETH": "0x660eaaedebc968f8f3694354fa8ec0b4c5ba8d12"
   },
+  "42161": {
+    "RehypeDopplerHookMigrator": "0x660740d7d6fb2c8998fa3fff459cceb9ac12c84b",
+    "SwapRestrictorDopplerHook": "0xc16c826f75338a5ea626f94f8992191b4ce5aba2",
+    "TopUpDistributor": "0x46adee7595d48b1ec53090e9bc78e1e69fa0ef06"
+  },
   "57073": {
     "Airlock": "0x660eAaEdEBc968f8f3694354FA8EC0b4c5Ba8D12",
     "Bundler": "0x136191B46478cAB023cbC01a36160C4Aad81677a",
@@ -157,10 +176,12 @@
     "DecayMulticurveInitializerHook": "0xbb7784a4d481184283ed89619a3e3ed143e1adc0",
     "MulticurveLibrary": "0x32238a39ba5af060efbfada59979b639e0945fe0",
     "RehypeDopplerHook": "0x3ec4798a9b11e8243a8db99687f7a23597b96623",
+    "RehypeDopplerHookMigrator": "0x5e2a91f8ebe288e0aa76a0c1a47877ded801e90d",
     "StreamableFeesLocker": "0x3345e557c5c0b474be1eb4693264008b8562aa9c",
     "TeamGovernanceFactory": "0x8af3001ed75f86f4dd910577eca9c5db7cea765c",
     "TokenFactory": "0x9d8fd79b2a59c5d91ccbd79c3aeb4de56451bb02",
     "TokenFactory80": "0xf0b5141dd9096254b2ca624dff26024f46087229",
+    "TopUpDistributor": "0x435312320c0330b1999746753551cdfbd83ad814",
     "UniswapV2Migrator": "0x04a898f3722c38f9def707bd17dc78920efa977c",
     "UniswapV3Initializer": "0x4c3062b9ccfdbcb10353f57c1b59a29d4c5cfa47",
     "UniswapV4Migrator": "0xeee0eccb54398ce371caacbcef076d3ed597ddb3",

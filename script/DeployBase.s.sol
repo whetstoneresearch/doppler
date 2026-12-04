@@ -2,14 +2,16 @@
 pragma solidity ^0.8.24;
 
 import { ICreateX } from "createx/ICreateX.sol";
-import { Config } from "forge-std/Config.sol";
 import { Script } from "forge-std/Script.sol";
 import { StdConfig } from "forge-std/StdConfig.sol";
 import { VmSafe } from "forge-std/Vm.sol";
+import { console } from "forge-std/console.sol";
 import { Versions } from "script/utils/Versions.sol";
 import { DopplerCreateXDeployer } from "src/DopplerCreateXDeployer.sol";
 
-abstract contract DeployBase is Script, Config, Versions {
+abstract contract DeployBase is Script, Versions {
+    StdConfig internal config;
+
     ICreateX internal constant CREATE_X = ICreateX(0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed);
     string internal constant DEPLOYMENTS_CONFIG_PATH = "./deployments.config.toml";
     string internal constant IS_TESTNET_KEY = "is_testnet";
@@ -27,6 +29,17 @@ abstract contract DeployBase is Script, Config, Versions {
         DopplerCreateXDeployer protocolDeployer;
         address broadcaster;
         bool writeConfig;
+    }
+
+    /// @notice Loads `StdConfig` from its compiled artifact so script subclasses do not embed `StdConfig` creation code.
+    function _loadConfig(string memory filePath, bool writeToFile) internal {
+        console.log("----------");
+        console.log(string.concat("Loading config from '", filePath, "'"));
+        config =
+            StdConfig(vm.deployCode("lib/forge-std/src/StdConfig.sol:StdConfig", abi.encode(filePath, writeToFile)));
+        vm.makePersistent(address(config));
+        console.log("Config successfully loaded");
+        console.log("----------");
     }
 
     /// @notice Loads the shared deployments config for the chain selected by the caller.

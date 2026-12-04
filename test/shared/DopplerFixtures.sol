@@ -2,6 +2,7 @@
 pragma solidity ^0.8.13;
 
 import { WETH } from "@solady/tokens/WETH.sol";
+import { MockERC20 } from "@solmate/test/utils/mocks/MockERC20.sol";
 import { Deployers } from "@v4-core-test/utils/Deployers.sol";
 import { IPoolManager, PoolManager } from "@v4-core/PoolManager.sol";
 import { IHooks } from "@v4-core/interfaces/IHooks.sol";
@@ -10,9 +11,8 @@ import { LPFeeLibrary } from "@v4-core/libraries/LPFeeLibrary.sol";
 import { StateLibrary } from "@v4-core/libraries/StateLibrary.sol";
 import { Currency, CurrencyLibrary } from "@v4-core/types/Currency.sol";
 import { PoolKey } from "@v4-core/types/PoolKey.sol";
-import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
 import { Airlock, CreateParams, ModuleState } from "src/Airlock.sol";
-import { TopUpDistributor } from "src/TopUpDistributor.sol";
+
 import { GovernanceFactory } from "src/governance/GovernanceFactory.sol";
 import { Doppler } from "src/initializers/Doppler.sol";
 import { DopplerDeployer, UniswapV4Initializer } from "src/initializers/UniswapV4Initializer.sol";
@@ -73,7 +73,6 @@ contract DopplerFixtures is Deployers {
     DopplerERC20V1Factory public tokenFactory;
     GovernanceFactory public governanceFactory;
     UniswapV2MigratorSplit public migrator;
-    TopUpDistributor public topUpDistributor;
 
     IUniswapV2Factory public uniswapV2Factory = IUniswapV2Factory(UNISWAP_V2_FACTORY_UNICHAIN_SEPOLIA);
     IUniswapV2Router02 public uniswapV2Router = IUniswapV2Router02(UNISWAP_V2_ROUTER_UNICHAIN_SEPOLIA);
@@ -98,10 +97,8 @@ contract DopplerFixtures is Deployers {
         initializer = new UniswapV4Initializer(address(airlock), manager, deployer);
         tokenFactory = new DopplerERC20V1Factory(address(airlock));
         governanceFactory = new GovernanceFactory(address(airlock));
-        topUpDistributor = new TopUpDistributor(address(airlock));
         weth = new WETH();
-        migrator = new UniswapV2MigratorSplit(address(airlock), uniswapV2Factory, topUpDistributor, address(weth));
-        topUpDistributor.setPullUp(address(migrator), true);
+        migrator = new UniswapV2MigratorSplit(address(airlock), uniswapV2Factory, address(weth));
 
         address[] memory modules = new address[](4);
         modules[0] = address(tokenFactory);
@@ -242,7 +239,7 @@ contract DopplerFixtures is Deployers {
     }
 
     function _defaultGovernanceFactoryData() internal pure returns (bytes memory) {
-        return abi.encode("Best Token", 7200, 50_400, 0);
+        return abi.encode("Best Token", 1 days, 7 days, 0);
     }
 
     function _collectAllProtocolFees(
