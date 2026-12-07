@@ -16,19 +16,17 @@ import { DeployLockableUniswapV3Initializer } from "script/deploy/DeployLockable
 import { DeployNoOpGovernanceFactory } from "script/deploy/DeployNoOpGovernanceFactory.s.sol";
 import { DeployNoOpMigrator } from "script/deploy/DeployNoOpMigrator.s.sol";
 import { DeployRehypeDopplerHookInitializer } from "script/deploy/DeployRehypeDopplerHookInitializer.s.sol";
-import { DeployRehypeDopplerHookMigrator } from "script/deploy/DeployRehypeDopplerHookMigrator.s.sol";
 import { DeployStreamableFeesLockerV2 } from "script/deploy/DeployStreamableFeesLockerV2.s.sol";
-import { DeploySwapRestrictorDopplerHook } from "script/deploy/DeploySwapRestrictorDopplerHook.s.sol";
-import { DeployTopUpDistributor } from "script/deploy/DeployTopUpDistributor.s.sol";
 import { DeployUniV2MigratorSplit } from "script/deploy/DeployUniV2MigratorSplit.s.sol";
 import { DeployUniswapV4Initializer } from "script/deploy/DeployUniswapV4Initializer.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
+import { DeploymentAddresses } from "test/fork/DeploymentTestBase.sol";
 
 contract DeployDopplerScript is
     DeployAirlock,
     DeployAirlockMultisigTestnet,
     DeployBundler,
-    DeployTopUpDistributor,
     DeployStreamableFeesLockerV2,
     DeployDopplerERC20V1Factory,
     DeployDN404Factory,
@@ -39,29 +37,13 @@ contract DeployDopplerScript is
     DeployUniswapV4Initializer,
     DeployDopplerHookInitializer,
     DeployRehypeDopplerHookInitializer,
-    DeploySwapRestrictorDopplerHook,
     DeployNoOpMigrator,
     DeployUniV2MigratorSplit,
     DeployDopplerHookMigrator,
-    DeployRehypeDopplerHookMigrator,
     DeployDopplerLensQuoter,
     TestDeployment
 {
     bool internal isTestnet;
-
-    struct DeployedAddresses {
-        address airlockMultisig;
-        address airlock;
-        address bundler;
-        address dopplerERC20V1Factory;
-        address noOpGovernanceFactory;
-        address topUpDistributor;
-        address streamableFeesLockerV2;
-        address dopplerHookInitializer;
-        address rehypeDopplerHookInitializer;
-        address dopplerHookMigrator;
-        address noOpMigrator;
-    }
 
     function setUp() public virtual {
         _loadConfigForCurrentChain();
@@ -69,53 +51,56 @@ contract DeployDopplerScript is
     }
 
     function run() public {
+        LaunchTypes memory launches = _launchTypes();
         DeployContext memory context = _deployContext();
-        DeployedAddresses memory deployed;
+        DeploymentAddresses memory deployed;
+        address airlockMultisig;
 
         if (isTestnet) {
-            deployed.airlockMultisig = _deployAirlockMultisigTestnet(context);
+            airlockMultisig = _deployAirlockMultisigTestnet(context);
         } else {
-            deployed.airlockMultisig = context.config.get(context.chainId, "airlock_multisig").toAddress();
+            airlockMultisig = context.config.get(context.chainId, "airlock_multisig").toAddress();
         }
 
-        deployed.airlock = _deployAirlock(context, deployed.airlockMultisig);
-        deployed.topUpDistributor = _deployTopUpDistributor(context, deployed.airlock);
-        deployed.streamableFeesLockerV2 = _deployStreamableFeesLockerV2(context, deployed.airlockMultisig);
+        deployed.airlock = _deployAirlock(context, airlockMultisig);
 
-        deployed.dopplerERC20V1Factory = _deployDopplerERC20V1Factory(context, deployed.airlock);
+        deployed.tokenFactory = _deployDopplerERC20V1Factory(context, deployed.airlock);
         _deployDN404Factory(context, deployed.airlock);
 
         deployed.noOpGovernanceFactory = _deployNoOpGovernanceFactory(context);
-        _deployGovernanceFactory(context, deployed.airlock);
-        _deployLaunchpadGovernanceFactory(context);
-
-        _deployLockableUniswapV3Initializer(context, deployed.airlock);
-        _deployUniswapV4Initializer(context, deployed.airlock);
-        deployed.dopplerHookInitializer = _deployDopplerHookInitializer(context, deployed.airlock);
-        deployed.bundler = _deployBundler(context, deployed.airlock);
-
-        deployed.rehypeDopplerHookInitializer =
-            _deployRehypeDopplerHookInitializer(context, deployed.dopplerHookInitializer, deployed.bundler);
-        _deploySwapRestrictorDopplerHook(context, deployed.dopplerHookInitializer);
+        deployed.governanceFactory = _deployGovernanceFactory(context, deployed.airlock);
+        deployed.launchpadGovernanceFactory = _deployLaunchpadGovernanceFactory(context);
 
         deployed.noOpMigrator = _deployNoOpMigrator(context, deployed.airlock);
-        _deployUniV2MigratorSplit(context, deployed.airlock, deployed.topUpDistributor);
-        deployed.dopplerHookMigrator = _deployDopplerHookMigrator(
-            context, deployed.airlock, deployed.topUpDistributor, deployed.streamableFeesLockerV2
-        );
-        _deployRehypeDopplerHookMigrator(context, deployed.dopplerHookMigrator);
 
-        _deployDopplerLensQuoter(context);
+        // Static and dynamic launches share the same migration contracts.
+        if (launches.staticLaunches || launches.dynamicLaunches) {
+            deployed.streamableFeesLockerV2 = _deployStreamableFeesLockerV2(context, airlockMultisig);
+            deployed.uniswapV2MigratorSplit = _deployUniV2MigratorSplit(context, deployed.airlock);
+            deployed.dopplerHookMigrator =
+                _deployDopplerHookMigrator(context, deployed.airlock, deployed.streamableFeesLockerV2);
+        }
+        if (launches.staticLaunches) {
+            deployed.lockableUniswapV3Initializer = _deployLockableUniswapV3Initializer(context, deployed.airlock);
+        }
+        if (launches.dynamicLaunches) {
+            deployed.uniswapV4Initializer = _deployUniswapV4Initializer(context, deployed.airlock);
+        }
+        if (launches.multicurveLaunches) {
+            deployed.dopplerHookInitializer = _deployDopplerHookInitializer(context, deployed.airlock);
+            deployed.bundler = _deployBundler(context, deployed.airlock);
+            deployed.rehypeDopplerHookInitializer =
+                _deployRehypeDopplerHookInitializer(context, deployed.dopplerHookInitializer, deployed.bundler);
+        }
 
-        _testDeployment(
-            deployed.airlock,
-            deployed.bundler,
-            deployed.dopplerERC20V1Factory,
-            deployed.noOpGovernanceFactory,
-            deployed.dopplerHookInitializer,
-            deployed.rehypeDopplerHookInitializer,
-            deployed.noOpMigrator
-        );
+        // Only V4 launch types need the shared quote helper.
+        if (launches.dynamicLaunches || launches.multicurveLaunches) {
+            _deployDopplerLensQuoter(context);
+            deployed.poolManager = context.config.get(context.chainId, "uniswap_v4_pool_manager").toAddress();
+        }
+        deployed.deployer = context.config.get(context.chainId, "deployer_owner").toAddress();
+        deployed.treasury = vm.envOr("TEST_DEPLOYMENT_TREASURY", DEFAULT_TREASURY);
+        _testDeployment(deployed, launches);
     }
 
     function _setUpChain(uint256 chainId, bool _isTestnet) internal {
@@ -130,6 +115,12 @@ contract DeployDopplerScriptEthereum is DeployDopplerScript {
     }
 }
 
+contract DeployDopplerScriptBsc is DeployDopplerScript {
+    function setUp() public override {
+        _setUpChain(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployDopplerScriptMonad is DeployDopplerScript {
     function setUp() public override {
         _setUpChain(ChainIds.MONAD_MAINNET, false);
@@ -139,6 +130,12 @@ contract DeployDopplerScriptMonad is DeployDopplerScript {
 contract DeployDopplerScriptRobinhood is DeployDopplerScript {
     function setUp() public override {
         _setUpChain(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployDopplerScriptArc is DeployDopplerScript {
+    function setUp() public override {
+        _setUpChain(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -157,5 +154,11 @@ contract DeployDopplerScriptArbitrum is DeployDopplerScript {
 contract DeployDopplerScriptBaseSepolia is DeployDopplerScript {
     function setUp() public override {
         _setUpChain(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployDopplerScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/DeployDoppler.s.sol:DeployDopplerScript");
     }
 }

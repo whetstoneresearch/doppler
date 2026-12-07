@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       script_name:
-        description: "Foundry script name, for example DeployDopplerScriptBase"
+        description: "Foundry script name, for example DeployDopplerScriptBase or DeployDopplerScriptAllMainnets"
         required: true
         type: string
       broadcast:
@@ -43,6 +43,9 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v1
+
+      - name: Install Bun dependencies
+        run: bun install --frozen-lockfile
 
       - name: Show Forge version
         run: forge --version
@@ -109,9 +112,12 @@ jobs:
           DEPLOYER_ADDRESS: ${{ steps.deployer.outputs.address }}
           DEPLOYER_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
           ETH_MAINNET_RPC_URL: ${{ secrets.ETH_MAINNET_RPC_URL }}
+          BSC_MAINNET_RPC_URL: ${{ secrets.BSC_MAINNET_RPC_URL }}
           ETH_SEPOLIA_RPC_URL: ${{ secrets.ETH_SEPOLIA_RPC_URL }}
           MONAD_MAINNET_RPC_URL: ${{ secrets.MONAD_MAINNET_RPC_URL }}
           MONAD_TESTNET_RPC_URL: ${{ secrets.MONAD_TESTNET_RPC_URL }}
+          ROBINHOOD_MAINNET_RPC_URL: ${{ secrets.ROBINHOOD_MAINNET_RPC_URL }}
+          ARC_MAINNET_RPC_URL: ${{ secrets.ARC_MAINNET_RPC_URL }}
           BASE_MAINNET_RPC_URL: ${{ secrets.BASE_MAINNET_RPC_URL }}
           ARBITRUM_MAINNET_RPC_URL: ${{ secrets.ARBITRUM_MAINNET_RPC_URL }}
           BASE_SEPOLIA_RPC_URL: ${{ secrets.BASE_SEPOLIA_RPC_URL }}
@@ -124,9 +130,11 @@ jobs:
           SCRIPT_FILE: ${{ steps.script.outputs.file }}
         run: |
           set -euo pipefail
-          broadcast_marker=""
+          run_directory="$(mktemp -d)"
+          trap 'rm -rf "$run_directory"' EXIT
+          broadcast_marker="$run_directory/broadcast-start"
           if [[ "$BROADCAST" == "true" ]]; then
-            broadcast_marker="$(mktemp)"
+            touch "$broadcast_marker"
           fi
 
           forge_args=(
@@ -134,6 +142,7 @@ jobs:
             --private-key "$DEPLOYER_PRIVATE_KEY"
             --sender "$DEPLOYER_ADDRESS"
             --non-interactive
+            --ffi
             --build-info
             -vvv
           )
@@ -146,7 +155,7 @@ jobs:
             forge_args+=(--broadcast --slow)
           fi
 
-          forge script "${forge_args[@]}" "$SCRIPT_FILE"
+          forge script "${forge_args[@]}" "$SCRIPT_FILE" 2>&1 | tee "$run_directory/forge.log"
 
           hook_build_id="$(jq -r '
             .files["src/initializers/DopplerHookInitializer.sol"].artifacts.DopplerHookInitializer
@@ -164,64 +173,77 @@ jobs:
             script_file_name="${SCRIPT_FILE##*/}"
             run_files=()
             shopt -s nullglob
-            for run_file in "broadcast/$script_file_name"/*/run-latest.json; do
+            for run_file in "broadcast/$script_file_name"/*/run-latest.json "broadcast/multi/$script_file_name-latest/run.json"; do
               if [[ "$run_file" -nt "$broadcast_marker" ]]; then
                 run_files+=("$run_file")
               fi
             done
-            rm -f "$broadcast_marker"
+
+            if [[ "${#run_files[@]}" -eq 0 ]] && grep -Fq 'No transactions to broadcast.' "$run_directory/forge.log"; then
+              echo "Forge reported no transactions to broadcast; skipping receipt verification."
+              echo "has_broadcast_transactions=false" >> "$GITHUB_OUTPUT"
+              echo "doppler_hook_chain_ids=" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
 
             if [[ "${#run_files[@]}" -ne 1 ]]; then
-              echo "::error::Expected one updated broadcast artifact for $script_file_name, found ${#run_files[@]}."
+              echo "::error::Expected one fresh single-chain or multichain broadcast artifact for $script_file_name, found ${#run_files[@]}."
               exit 1
             fi
 
-            chain_id="$(jq -r '.chain // empty' "${run_files[0]}")"
-            if [[ ! "$chain_id" =~ ^[0-9]+$ ]]; then
-              echo "::error::Could not infer a numeric chain ID from ${run_files[0]}."
-              exit 1
-            fi
-            echo "chain_id=$chain_id" >> "$GITHUB_OUTPUT"
-
-            if jq -e 'any(.transactions[]?; .contractName == "DopplerHookInitializer" or any(.additionalContracts[]?; .contractName == "DopplerHookInitializer"))' "${run_files[0]}" > /dev/null; then
-              echo "doppler_hook_initializer_deployed=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "doppler_hook_initializer_deployed=false" >> "$GITHUB_OUTPUT"
-            fi
+            deployments="$(jq -ce '
+              if has("deployments") then .deployments else [.] end
+              | if type != "array" then error("Expected deployment array") else . end
+              | if all(.[];
+                  (.chain | tostring | test("^[0-9]+$"))
+                  and (.transactions | type == "array"))
+                then . else error("Expected numeric chain IDs and transaction arrays") end
+            ' "${run_files[0]}")"
+            echo "broadcast_multi=$(jq -r 'has("deployments")' "${run_files[0]}")" >> "$GITHUB_OUTPUT"
+            echo "has_broadcast_transactions=$(jq -r 'any(.[]; .transactions | length > 0)' <<< "$deployments")" >> "$GITHUB_OUTPUT"
+            hook_chain_ids="$(jq -r '
+              [.[] | select(any(.transactions[];
+                .contractName == "DopplerHookInitializer"
+                or any(.additionalContracts[]?; .contractName == "DopplerHookInitializer")))
+                | .chain | tonumber]
+              | unique | map(tostring) | join(" ")
+            ' <<< "$deployments")"
+            echo "doppler_hook_chain_ids=$hook_chain_ids" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Install Bun dependencies
-        if: ${{ inputs.broadcast && steps.deployment.outputs.doppler_hook_initializer_deployed == 'true' }}
-        run: bun install --frozen-lockfile
-
       - name: Verify DopplerHookInitializer
-        if: ${{ inputs.broadcast && steps.deployment.outputs.doppler_hook_initializer_deployed == 'true' }}
+        if: ${{ inputs.broadcast && steps.deployment.outputs.doppler_hook_chain_ids != '' }}
         shell: bash
         env:
-          CHAIN_ID: ${{ steps.deployment.outputs.chain_id }}
+          CHAIN_IDS: ${{ steps.deployment.outputs.doppler_hook_chain_ids }}
           ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
           DOPPLER_HOOK_BUILD_ID: ${{ steps.deployment.outputs.doppler_hook_build_id }}
         run: |
           set -euo pipefail
 
-          if [[ ! "$CHAIN_ID" =~ ^[0-9]+$ ]]; then
-            echo "::error::chain_id must be a numeric chain ID."
+          if [[ ! "$CHAIN_IDS" =~ ^[0-9]+(\ [0-9]+)*$ ]]; then
+            echo "::error::doppler_hook_chain_ids must contain space-separated numeric chain IDs."
             exit 1
           fi
 
-          bun scripts/VerifyDopplerHookInitializer.ts "$CHAIN_ID"
+          for chain_id in $CHAIN_IDS; do
+            bun scripts/VerifyDopplerHookInitializer.ts "$chain_id"
+          done
 
       - name: Verify deployment contracts
-        if: ${{ inputs.broadcast }}
+        if: ${{ inputs.broadcast && steps.deployment.outputs.has_broadcast_transactions == 'true' }}
         shell: bash
         env:
           DEPLOYER_ADDRESS: ${{ steps.deployer.outputs.address }}
           DEPLOYER_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
           ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
           ETH_MAINNET_RPC_URL: ${{ secrets.ETH_MAINNET_RPC_URL }}
+          BSC_MAINNET_RPC_URL: ${{ secrets.BSC_MAINNET_RPC_URL }}
           ETH_SEPOLIA_RPC_URL: ${{ secrets.ETH_SEPOLIA_RPC_URL }}
           MONAD_MAINNET_RPC_URL: ${{ secrets.MONAD_MAINNET_RPC_URL }}
           MONAD_TESTNET_RPC_URL: ${{ secrets.MONAD_TESTNET_RPC_URL }}
+          ROBINHOOD_MAINNET_RPC_URL: ${{ secrets.ROBINHOOD_MAINNET_RPC_URL }}
+          ARC_MAINNET_RPC_URL: ${{ secrets.ARC_MAINNET_RPC_URL }}
           BASE_MAINNET_RPC_URL: ${{ secrets.BASE_MAINNET_RPC_URL }}
           ARBITRUM_MAINNET_RPC_URL: ${{ secrets.ARBITRUM_MAINNET_RPC_URL }}
           BASE_SEPOLIA_RPC_URL: ${{ secrets.BASE_SEPOLIA_RPC_URL }}
@@ -232,6 +254,7 @@ jobs:
           RPC_URL: ${{ inputs.rpc_url }}
           SCRIPT_NAME: ${{ inputs.script_name }}
           SCRIPT_FILE: ${{ steps.script.outputs.file }}
+          BROADCAST_MULTI: ${{ steps.deployment.outputs.broadcast_multi }}
         run: |
           set -euo pipefail
 
@@ -240,6 +263,7 @@ jobs:
             --private-key "$DEPLOYER_PRIVATE_KEY"
             --sender "$DEPLOYER_ADDRESS"
             --non-interactive
+            --ffi
             --resume
             --build-info
             --verify
@@ -254,6 +278,10 @@ jobs:
 
           if [[ -n "$RPC_URL" ]]; then
             forge_args+=(--rpc-url "$RPC_URL")
+          fi
+
+          if [[ "$BROADCAST_MULTI" == "true" ]]; then
+            forge_args+=(--multi)
           fi
 
           forge script "${forge_args[@]}" "$SCRIPT_FILE"

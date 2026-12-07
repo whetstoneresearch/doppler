@@ -785,6 +785,6 @@ contract BundlerIntegrationTest is Deployers {
     }
 
     function _governanceFactoryData() internal pure returns (bytes memory) {
-        return abi.encode("Bundler Test", uint48(7200), uint32(50_400), uint256(0));
+        return abi.encode("Bundler Test", uint48(1 days), uint32(7 days), uint256(0));
     }
 }

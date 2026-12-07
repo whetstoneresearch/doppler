@@ -3,6 +3,7 @@
 import { chmod, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 import { encodeAbiParameters, getAddress, type Address } from 'viem';
 
 const CONTRACT_PATH = 'src/initializers/DopplerHookInitializer.sol';
@@ -32,6 +33,7 @@ type EtherscanResponse<T> = {
 type SourceCodeResult = {
   ContractName: string;
   SourceCode: string;
+  CompilerVersion: string;
 };
 
 type ContractCreationResult = {
@@ -50,32 +52,38 @@ type SolcReleaseList = {
 
 function usage(): string {
   return [
-    'Usage: bun scripts/VerifyDopplerHookInitializer.ts [chain-id] [--dry-run]',
+    'Usage: bun scripts/VerifyDopplerHookInitializer.ts [chain-id] [--dry-run] [--reference <chain-id>:<address>]',
     '',
     `chain-id defaults to ${DEFAULT_CHAIN_ID}.`,
     '--dry-run reconstructs and checks the exact creation bytecode without submitting.',
+    '--reference reuses verified compiler input from another deployment, subject to an exact bytecode match.',
   ].join('\n');
 }
 
-function parseArguments(): { chainId: number; dryRun: boolean } {
-  const args = Bun.argv.slice(2);
-  if (args.includes('--help') || args.includes('-h')) {
+function parseArguments(): { chainId: number; dryRun: boolean; reference?: { chainId: number; address: Address } } {
+  const { values, positionals } = parseArgs({
+    args: Bun.argv.slice(2),
+    allowPositionals: true,
+    options: {
+      'dry-run': { type: 'boolean' },
+      reference: { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
+    },
+  });
+  if (values.help) {
     console.log(usage());
     process.exit(0);
   }
+  const chainId = Number(positionals[0] ?? DEFAULT_CHAIN_ID);
+  if (positionals.length > 1 || !Number.isSafeInteger(chainId) || chainId <= 0) throw new Error(usage());
 
-  const unknownFlags = args.filter((arg) => arg.startsWith('-') && arg !== '--dry-run');
-  const positional = args.filter((arg) => !arg.startsWith('-'));
-  if (unknownFlags.length > 0 || positional.length > 1) {
-    throw new Error(usage());
+  let reference;
+  if (values.reference !== undefined) {
+    const match = /^(\d+):(0x[0-9a-fA-F]{40})$/.exec(values.reference);
+    if (!match || !Number.isSafeInteger(Number(match[1])) || Number(match[1]) <= 0) throw new Error(usage());
+    reference = { chainId: Number(match[1]), address: getAddress(match[2]) };
   }
-
-  const chainId = Number(positional[0] ?? DEFAULT_CHAIN_ID);
-  if (!Number.isSafeInteger(chainId) || chainId <= 0) {
-    throw new Error(`Invalid chain ID: ${positional[0]}\n\n${usage()}`);
-  }
-
-  return { chainId, dryRun: args.includes('--dry-run') };
+  return { chainId, dryRun: values['dry-run'] ?? false, reference };
 }
 
 function parseAddressConfig(config: string, chainId: number): Record<string, string> {
@@ -139,6 +147,36 @@ function dependencyClosure(cacheFiles: JsonRecord): Set<string> {
   }
 
   return dependencies;
+}
+
+async function creationBytecode(apiKey: string, chainId: number, address: Address): Promise<string> {
+  // Successful broadcasts also cover chains whose explorer creation API requires a paid plan.
+  for (const pattern of [`broadcast/*/${chainId}/run-latest.json`, 'broadcast/multi/*/run.json']) {
+    for await (const path of new Bun.Glob(pattern).scan()) {
+      const broadcast = await readJson(path);
+      for (const deployment of broadcast.deployments ?? [broadcast]) {
+        if (Number(deployment.chain) !== chainId) continue;
+        for (const transaction of deployment.transactions ?? []) {
+          const receipt = deployment.receipts?.find((entry: JsonRecord) => entry.transactionHash === transaction.hash);
+          if (Number(receipt?.status) !== 1) continue;
+          const contract = transaction.additionalContracts?.find((entry: JsonRecord) =>
+            entry.contractName === CONTRACT_NAME && entry.address?.toLowerCase() === address.toLowerCase(),
+          );
+          if (contract?.initCode) return contract.initCode.toLowerCase();
+        }
+      }
+    }
+  }
+
+  const response = await etherscanGet<ContractCreationResult[]>(apiKey, chainId, {
+    module: 'contract',
+    action: 'getcontractcreation',
+    contractaddresses: address,
+  });
+  if (response.status !== '1' || !response.result[0]?.creationBytecode) {
+    throw new Error(`No successful broadcast found; explorer creation lookup failed: ${JSON.stringify(response.result)}`);
+  }
+  return response.result[0].creationBytecode.toLowerCase();
 }
 
 async function resolveSolc(compilerVersion: string): Promise<string> {
@@ -303,7 +341,7 @@ async function waitForVerification(apiKey: string, chainId: number, guid: string
 }
 
 async function main(): Promise<void> {
-  const { chainId, dryRun } = parseArguments();
+  const { chainId, dryRun, reference } = parseArguments();
   const apiKey = Bun.env.ETHERSCAN_API_KEY;
   if (!apiKey) throw new Error('ETHERSCAN_API_KEY is not set');
 
@@ -321,21 +359,16 @@ async function main(): Promise<void> {
     action: 'getsourcecode',
     address,
   });
+  if (sourceStatus.status !== '1' || !Array.isArray(sourceStatus.result)) {
+    throw new Error(`Could not retrieve verification status: ${JSON.stringify(sourceStatus.result)}`);
+  }
   const existingSource = sourceStatus.result[0];
   if (existingSource?.SourceCode && !dryRun) {
     console.log(`${CONTRACT_NAME} is already verified at ${address} on chain ${chainId}.`);
     return;
   }
 
-  const creationStatus = await etherscanGet<ContractCreationResult[]>(apiKey, chainId, {
-    module: 'contract',
-    action: 'getcontractcreation',
-    contractaddresses: address,
-  });
-  if (creationStatus.status !== '1' || !creationStatus.result[0]?.creationBytecode) {
-    throw new Error(`Could not retrieve creation bytecode: ${JSON.stringify(creationStatus.result)}`);
-  }
-  const creationBytecode = creationStatus.result[0].creationBytecode.toLowerCase();
+  const deployedCreationBytecode = await creationBytecode(apiKey, chainId, address);
 
   const [artifact, cache] = await Promise.all([readJson(ARTIFACT_PATH), readJson(CACHE_PATH)]);
   const metadata = typeof artifact.metadata === 'string' ? JSON.parse(artifact.metadata) : artifact.metadata;
@@ -354,47 +387,68 @@ async function main(): Promise<void> {
   }
 
   const artifactCreationBytecode = `${artifact.bytecode.object}${constructorArguments.slice(2)}`.toLowerCase();
-  if (artifactCreationBytecode !== creationBytecode) {
-    throw new Error('The local artifact and constructor arguments do not match the explorer creation bytecode');
+  if (artifactCreationBytecode !== deployedCreationBytecode) {
+    throw new Error('The local artifact and constructor arguments do not match the deployment creation bytecode');
   }
 
-  const cacheArtifacts = cache.files?.[CONTRACT_PATH]?.artifacts?.[CONTRACT_NAME];
-  const buildIds = [...collectBuildIds(cacheArtifacts)];
-  const requestedBuildId = Bun.env.DOPPLER_HOOK_BUILD_ID;
-  const buildId = requestedBuildId ?? (buildIds.length === 1 ? buildIds[0] : undefined);
-  if (!buildId) {
-    throw new Error(
-      `Could not select one build ID (${buildIds.join(', ') || 'none found'}). Set DOPPLER_HOOK_BUILD_ID explicitly.`,
-    );
+  let publishedSource = existingSource;
+  if (reference) {
+    const response = await etherscanGet<SourceCodeResult[]>(apiKey, reference.chainId, {
+      module: 'contract',
+      action: 'getsourcecode',
+      address: reference.address,
+    });
+    if (response.status !== '1' || !Array.isArray(response.result) || !response.result[0]?.SourceCode) {
+      throw new Error(`Reference deployment has no verified source: ${JSON.stringify(response.result)}`);
+    }
+    publishedSource = response.result[0];
   }
 
-  const buildInfo = await readJson(`${BUILD_INFO_DIRECTORY}/${buildId}.json`);
-  const sourceEntries = Object.entries(buildInfo.source_id_to_path as Record<string, string>)
-    .sort(([left], [right]) => Number(left) - Number(right));
-  if (sourceEntries.length === 0) throw new Error(`Build ${buildId} does not contain source paths`);
-
-  const fullSources: JsonRecord = {};
-  for (const [, sourcePath] of sourceEntries) {
-    const sourceFile = Bun.file(sourcePath);
-    if (!await sourceFile.exists()) throw new Error(`Build source not found: ${sourcePath}`);
-    fullSources[sourcePath] = { content: await sourceFile.text() };
+  let fullSources: JsonRecord;
+  let settings: JsonRecord;
+  if (publishedSource?.SourceCode) {
+    if (publishedSource.ContractName !== CONTRACT_NAME || publishedSource.CompilerVersion !== `v${compilerVersion}`) {
+      throw new Error('Verified source contract or compiler does not match the local artifact');
+    }
+    const source = publishedSource.SourceCode.trim();
+    const input = JSON.parse(source.startsWith('{{') ? source.slice(1, -1) : source);
+    if (input.language !== 'Solidity' || !input.sources || !input.settings) {
+      throw new Error('Verified source is not Solidity Standard JSON input');
+    }
+    fullSources = input.sources;
+    settings = input.settings;
+    console.log('Reusing verified compiler input; checking it against this deployment.');
+  } else {
+    const cacheArtifacts = cache.files?.[CONTRACT_PATH]?.artifacts?.[CONTRACT_NAME];
+    const buildIds = [...collectBuildIds(cacheArtifacts)];
+    const buildId = Bun.env.DOPPLER_HOOK_BUILD_ID ?? (buildIds.length === 1 ? buildIds[0] : undefined);
+    if (!buildId) {
+      throw new Error(`Could not select one build ID (${buildIds.join(', ')}). Set DOPPLER_HOOK_BUILD_ID explicitly.`);
+    }
+    const buildInfo = await readJson(`${BUILD_INFO_DIRECTORY}/${buildId}.json`);
+    const sourcePaths = Object.values(buildInfo.source_id_to_path as Record<string, string>);
+    if (sourcePaths.length === 0) throw new Error(`Build ${buildId} does not contain source paths`);
+    fullSources = {};
+    for (const sourcePath of sourcePaths) {
+      fullSources[sourcePath] = { content: await Bun.file(sourcePath).text() };
+    }
+    settings = structuredClone(metadata.settings);
+    console.log(`Reconstructing AST layout from build ${buildId} (${sourcePaths.length} source units)...`);
   }
 
-  const settings = structuredClone(metadata.settings) as JsonRecord;
   delete settings.compilationTarget;
   settings.outputSelection = { '*': { '': ['ast'] } };
-  console.log(`Reconstructing AST layout from build ${buildId} (${sourceEntries.length} source units)...`);
   const astOutput = await compile(solcPath, { language: 'Solidity', sources: fullSources, settings });
   const dependencies = dependencyClosure(cache.files);
-
+  const sourcePaths = Object.keys(fullSources).sort((a, b) => astOutput.sources[a].id - astOutput.sources[b].id);
   const verificationSources: JsonRecord = {};
-  for (let index = 0; index < sourceEntries.length; index++) {
-    const sourcePath = sourceEntries[index][1];
-    const sourceAst = astOutput.sources?.[sourcePath]?.ast;
-    if (!sourceAst) throw new Error(`Compiler did not return an AST for ${sourcePath}`);
-    verificationSources[sourcePath] = dependencies.has(sourcePath)
-      ? fullSources[sourcePath]
-      : { content: makeAstPadding(countAstIds(sourceAst), index) };
+  for (const [index, sourcePath] of sourcePaths.entries()) {
+    const sourceAst = astOutput.sources[sourcePath].ast;
+    if (dependencies.has(sourcePath)) {
+      verificationSources[sourcePath] = fullSources[sourcePath];
+    } else {
+      verificationSources[sourcePath] = { content: makeAstPadding(countAstIds(sourceAst), index) };
+    }
   }
 
   settings.outputSelection = {
@@ -409,8 +463,8 @@ async function main(): Promise<void> {
   if (!compiledBytecode) throw new Error(`Compiler did not emit bytecode for ${CONTRACT_IDENTIFIER}`);
 
   const reconstructedCreationBytecode = `0x${compiledBytecode}${constructorArguments.slice(2)}`.toLowerCase();
-  if (reconstructedCreationBytecode !== creationBytecode) {
-    throw new Error('Reconstructed verification bytecode does not match the explorer creation bytecode');
+  if (reconstructedCreationBytecode !== deployedCreationBytecode) {
+    throw new Error('Reconstructed bytecode does not match the deployment. Restore the deployment sources/artifacts or use --reference <chain-id>:<address> with a matching verified deployment.');
   }
   console.log(`Exact creation bytecode match (${compiledBytecode.length / 2} compiler bytes).`);
 

@@ -15,7 +15,9 @@ abstract contract DeployAirlockMultisigTestnet is DeployBase {
         returns (address airlockMultisigTestnet)
     {
         address[] memory signers = _airlockMultisigTestnetSigners();
-        bytes memory initCode = abi.encodePacked(type(AirlockMultisigTestnet).creationCode, abi.encode(signers));
+        bytes memory initCode = abi.encodePacked(
+            vm.getCode("script/utils/AirlockMultisigTestnet.sol:AirlockMultisigTestnet"), abi.encode(signers)
+        );
 
         bool alreadyDeployed;
         (airlockMultisigTestnet, alreadyDeployed) = _deployOrUseExistingVersionedCreate3(

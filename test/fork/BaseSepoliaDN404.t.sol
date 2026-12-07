@@ -19,7 +19,7 @@ import { WAD } from "src/types/Wad.sol";
 
 contract BaseSepoliaDN404ForkTest is Test {
     address internal constant AIRLOCK = 0x3411306Ce66c9469BFF1535BA955503c4Bde1C6e;
-    address internal constant DEFAULT_DN404_FACTORY = 0x98b0Aa2e0f134dbB3eb157b5646D387E6D55243a;
+    address internal constant DEFAULT_DN404_FACTORY = 0xbD20597B6376E9056BbA15601e556EEF3eB44F83;
     address internal constant DOPPLER_HOOK_INITIALIZER = 0xBDF938149ac6a781F94FAa0ed45E6A0e984c6544;
     address internal constant NO_OP_GOVERNANCE_FACTORY = 0x7bD798fafC99A3b17E261F8308A8C11B56935ea1;
     address internal constant NO_OP_MIGRATOR = 0xF11066abbd329ac4bBA39455340539322C222eb0;

@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { DopplerCreateXDeployer } from "src/DopplerCreateXDeployer.sol";
 
@@ -66,40 +67,56 @@ contract DeployDopplerCreateXDeployerScript is DeployBase {
 contract DeployDopplerCreateXDeployerScriptEthereum is DeployDopplerCreateXDeployerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ETH_MAINNET, false);
-        salt = hex"b3a2b7b26a65dd0292755b000000000000000000000000000000000000000000";
-        expectedAddress = 0x103004E50Bed65DFBa30dD9c264B6BdF5e529B83;
+        salt = hex"d4a85e313d3f0f01bb99d5000000000000000000000000000000000000000000";
+        expectedAddress = 0x00000000005caf9bA78B1dFa98C47d9BF76Db8b8;
+    }
+}
+
+contract DeployDopplerCreateXDeployerScriptBsc is DeployDopplerCreateXDeployerScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+        salt = hex"d4a85e313d3f0f01bb99d5000000000000000000000000000000000000000000";
+        expectedAddress = 0x00000000005caf9bA78B1dFa98C47d9BF76Db8b8;
     }
 }
 
 contract DeployDopplerCreateXDeployerScriptMonad is DeployDopplerCreateXDeployerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
-        salt = hex"b3a2b7b26a65dd0292755b000000000000000000000000000000000000000000";
-        expectedAddress = 0x103004E50Bed65DFBa30dD9c264B6BdF5e529B83;
+        salt = hex"d4a85e313d3f0f01bb99d5000000000000000000000000000000000000000000";
+        expectedAddress = 0x00000000005caf9bA78B1dFa98C47d9BF76Db8b8;
     }
 }
 
 contract DeployDopplerCreateXDeployerScriptRobinhood is DeployDopplerCreateXDeployerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
-        salt = hex"b3a2b7b26a65dd0292755b000000000000000000000000000000000000000000";
-        expectedAddress = 0x103004E50Bed65DFBa30dD9c264B6BdF5e529B83;
+        salt = hex"d4a85e313d3f0f01bb99d5000000000000000000000000000000000000000000";
+        expectedAddress = 0x00000000005caf9bA78B1dFa98C47d9BF76Db8b8;
+    }
+}
+
+contract DeployDopplerCreateXDeployerScriptArc is DeployDopplerCreateXDeployerScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
+        salt = hex"d4a85e313d3f0f01bb99d5000000000000000000000000000000000000000000";
+        expectedAddress = 0x00000000005caf9bA78B1dFa98C47d9BF76Db8b8;
     }
 }
 
 contract DeployDopplerCreateXDeployerScriptBase is DeployDopplerCreateXDeployerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_MAINNET, false);
-        salt = hex"b3a2b7b26a65dd0292755b000000000000000000000000000000000000000000";
-        expectedAddress = 0x103004E50Bed65DFBa30dD9c264B6BdF5e529B83;
+        salt = hex"d4a85e313d3f0f01bb99d5000000000000000000000000000000000000000000";
+        expectedAddress = 0x00000000005caf9bA78B1dFa98C47d9BF76Db8b8;
     }
 }
 
 contract DeployDopplerCreateXDeployerScriptArbitrum is DeployDopplerCreateXDeployerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ARBITRUM_MAINNET, false);
-        salt = hex"b3a2b7b26a65dd0292755b000000000000000000000000000000000000000000";
-        expectedAddress = 0x103004E50Bed65DFBa30dD9c264B6BdF5e529B83;
+        salt = hex"d4a85e313d3f0f01bb99d5000000000000000000000000000000000000000000";
+        expectedAddress = 0x00000000005caf9bA78B1dFa98C47d9BF76Db8b8;
     }
 }
 
@@ -108,5 +125,11 @@ contract DeployDopplerCreateXDeployerScriptBaseSepolia is DeployDopplerCreateXDe
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
         salt = hex"b3a2b7b26a65dd0292755b000000000000000000000000000000000000000000";
         expectedAddress = 0x0000000000f13Ab5b685F03A412A26719aB6bE60;
+    }
+}
+
+contract DeployDopplerCreateXDeployerScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/DeployDopplerCreateXDeployer.s.sol:DeployDopplerCreateXDeployerScript");
     }
 }

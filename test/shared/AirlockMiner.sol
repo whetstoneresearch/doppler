@@ -2,6 +2,8 @@
 pragma solidity ^0.8.24;
 
 import { Hooks } from "@v4-core/libraries/Hooks.sol";
+import { Vm } from "forge-std/Vm.sol";
+import { LibClone } from "solady/utils/LibClone.sol";
 import { Doppler } from "src/initializers/Doppler.sol";
 import { DopplerHookInitializer } from "src/initializers/DopplerHookInitializer.sol";
 import { UniswapV4Initializer } from "src/initializers/UniswapV4Initializer.sol";
@@ -113,6 +115,8 @@ uint160 constant DOPPLER_HOOK_FLAGS = uint160(
         | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG | Hooks.BEFORE_DONATE_FLAG
 );
 
+uint256 constant V4_SALT_LIMIT = 2_000_000;
+
 struct MineV4Params {
     address airlock;
     address poolManager;
@@ -125,7 +129,7 @@ struct MineV4Params {
     bytes poolInitializerData;
 }
 
-function mineV4(MineV4Params memory params) view returns (bytes32, address, address) {
+function _v4InitCodeHash(MineV4Params memory params) pure returns (bytes32, bool) {
     (
         uint256 minimumProceeds,
         uint256 maximumProceeds,
@@ -138,7 +142,6 @@ function mineV4(MineV4Params memory params) view returns (bytes32, address, addr
         bool isToken0,
         uint256 numPDSlugs,
         uint24 lpFee,
-        int24 tickSpacing
     ) = abi.decode(
         params.poolInitializerData,
         (uint256, uint256, uint256, uint256, int24, int24, uint256, int24, bool, uint256, uint24, int24)
@@ -165,11 +168,16 @@ function mineV4(MineV4Params memory params) view returns (bytes32, address, addr
             )
         )
     );
+    return (dopplerInitHash, isToken0);
+}
+
+function mineV4(MineV4Params memory params) view returns (bytes32, address, address) {
+    (bytes32 dopplerInitHash, bool isToken0) = _v4InitCodeHash(params);
 
     address deployer = address(params.poolInitializer.deployer());
     DopplerERC20V1Factory tokenFactory = DopplerERC20V1Factory(address(params.tokenFactory));
 
-    for (uint256 salt; salt < 200_000; ++salt) {
+    for (uint256 salt; salt < V4_SALT_LIMIT; ++salt) {
         address hook = computeCreate2Address(bytes32(salt), dopplerInitHash, deployer);
         address asset = predictDopplerERC20V1Address(tokenFactory, bytes32(salt));
 
@@ -181,6 +189,45 @@ function mineV4(MineV4Params memory params) view returns (bytes32, address, addr
         }
     }
 
+    revert("AirlockMiner: could not find salt");
+}
+
+/// @notice Mines deployment-scenario salts outside the EVM. Requires Bun, viem and Forge's --ffi flag.
+function mineV4Ffi(MineV4Params memory params, Vm vm) returns (bytes32, address, address) {
+    (bytes32 hookInitHash, bool isToken0) = _v4InitCodeHash(params);
+    address deployer = address(params.poolInitializer.deployer());
+    address factory = address(params.tokenFactory);
+    bytes32 tokenInitHash = LibClone.initCodeHash(DopplerERC20V1Factory(factory).IMPLEMENTATION());
+    string[] memory command = new string[](4);
+    command[0] = "bun";
+    command[1] = "run";
+    command[2] = string.concat(vm.projectRoot(), "/scripts/mine-v4-salt.ts");
+
+    for (uint256 startSalt; startSalt < V4_SALT_LIMIT;) {
+        command[3] = vm.toString(
+            abi.encode(
+                deployer,
+                hookInitHash,
+                factory,
+                tokenInitHash,
+                params.numeraire,
+                isToken0,
+                DOPPLER_HOOK_FLAGS,
+                startSalt
+            )
+        );
+        bytes32 salt = abi.decode(vm.ffi(command), (bytes32));
+        require(uint256(salt) >= startSalt && uint256(salt) < V4_SALT_LIMIT, "AirlockMiner: invalid FFI salt");
+        address hook = computeCreate2Address(salt, hookInitHash, deployer);
+        address asset = computeCreate2Address(salt, tokenInitHash, factory);
+        require(uint160(hook) & Hooks.ALL_HOOK_MASK == DOPPLER_HOOK_FLAGS, "AirlockMiner: invalid FFI hook");
+        require(
+            (isToken0 && asset < params.numeraire) || (!isToken0 && asset > params.numeraire),
+            "AirlockMiner: invalid FFI token ordering"
+        );
+        if (hook.code.length == 0) return (salt, hook, asset);
+        startSalt = uint256(salt) + 1;
+    }
     revert("AirlockMiner: could not find salt");
 }
 

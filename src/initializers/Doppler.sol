@@ -727,6 +727,8 @@ contract Doppler is BaseHook {
             assetAvailable = uint256(uint128(positionDeltas.amount1())) + key.currency1.balanceOfSelf()
                 - uint128(state.feesAccrued.amount1());
         }
+        uint256 remainingToSell = numTokensToSell > totalTokensSold_ ? numTokensToSell - totalTokensSold_ : 0;
+        assetAvailable = FixedPointMathLib.min(assetAvailable, remainingToSell);
 
         // Compute new positions
         SlugData memory lowerSlug =

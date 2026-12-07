@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { LaunchpadGovernanceFactory } from "src/governance/LaunchpadGovernanceFactory.sol";
 
@@ -18,7 +19,7 @@ abstract contract DeployLaunchpadGovernanceFactory is DeployBase {
             address(0),
             type(LaunchpadGovernanceFactory).name,
             LAUNCHPAD_GOVERNANCE_FACTORY_VERSION,
-            abi.encodePacked(type(LaunchpadGovernanceFactory).creationCode)
+            vm.getCode("src/governance/LaunchpadGovernanceFactory.sol:LaunchpadGovernanceFactory")
         );
 
         _verifyLaunchpadGovernanceFactoryDeployment(launchpadGovernanceFactory);
@@ -63,6 +64,12 @@ contract DeployLaunchpadGovernanceFactoryScriptEthereum is DeployLaunchpadGovern
     }
 }
 
+contract DeployLaunchpadGovernanceFactoryScriptBsc is DeployLaunchpadGovernanceFactoryScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployLaunchpadGovernanceFactoryScriptMonad is DeployLaunchpadGovernanceFactoryScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -72,6 +79,12 @@ contract DeployLaunchpadGovernanceFactoryScriptMonad is DeployLaunchpadGovernanc
 contract DeployLaunchpadGovernanceFactoryScriptRobinhood is DeployLaunchpadGovernanceFactoryScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployLaunchpadGovernanceFactoryScriptArc is DeployLaunchpadGovernanceFactoryScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -90,5 +103,11 @@ contract DeployLaunchpadGovernanceFactoryScriptArbitrum is DeployLaunchpadGovern
 contract DeployLaunchpadGovernanceFactoryScriptBaseSepolia is DeployLaunchpadGovernanceFactoryScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployLaunchpadGovernanceFactoryScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/deploy/DeployLaunchpadGovernanceFactory.s.sol:DeployLaunchpadGovernanceFactoryScript");
     }
 }

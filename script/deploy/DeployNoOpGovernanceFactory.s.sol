@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { NoOpGovernanceFactory } from "src/governance/NoOpGovernanceFactory.sol";
 
@@ -18,7 +19,7 @@ abstract contract DeployNoOpGovernanceFactory is DeployBase {
             address(0),
             type(NoOpGovernanceFactory).name,
             NO_OP_GOVERNANCE_FACTORY_VERSION,
-            abi.encodePacked(type(NoOpGovernanceFactory).creationCode)
+            vm.getCode("src/governance/NoOpGovernanceFactory.sol:NoOpGovernanceFactory")
         );
 
         _verifyNoOpGovernanceFactoryDeployment(noOpGovernanceFactory);
@@ -56,6 +57,12 @@ contract DeployNoOpGovernanceFactoryScriptEthereum is DeployNoOpGovernanceFactor
     }
 }
 
+contract DeployNoOpGovernanceFactoryScriptBsc is DeployNoOpGovernanceFactoryScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployNoOpGovernanceFactoryScriptMonad is DeployNoOpGovernanceFactoryScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -65,6 +72,12 @@ contract DeployNoOpGovernanceFactoryScriptMonad is DeployNoOpGovernanceFactorySc
 contract DeployNoOpGovernanceFactoryScriptRobinhood is DeployNoOpGovernanceFactoryScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployNoOpGovernanceFactoryScriptArc is DeployNoOpGovernanceFactoryScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -83,5 +96,11 @@ contract DeployNoOpGovernanceFactoryScriptArbitrum is DeployNoOpGovernanceFactor
 contract DeployNoOpGovernanceFactoryScriptBaseSepolia is DeployNoOpGovernanceFactoryScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployNoOpGovernanceFactoryScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/deploy/DeployNoOpGovernanceFactory.s.sol:DeployNoOpGovernanceFactoryScript");
     }
 }

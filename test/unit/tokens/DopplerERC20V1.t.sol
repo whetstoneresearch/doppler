@@ -1203,29 +1203,6 @@ contract DopplerERC20V1Test is Test {
         assertFalse(token.isBalanceLimitActive(), "Non-excluded transfer should lazy-disable");
     }
 
-    function test_balanceLimit_TransferOwnershipExcludesNewOwner() public {
-        address newOwner = address(0xfeed);
-
-        _createToken(
-            _emptySchedules(),
-            _emptyAddresses(),
-            _emptyUints(),
-            _emptyUints(),
-            DEFAULT_MAX_BALANCE_LIMIT,
-            _defaultLimitEnd(),
-            CONTROLLER,
-            _emptyAddresses()
-        );
-
-        assertFalse(token.isExcludedFromBalanceLimit(newOwner), "New owner should start non-excluded");
-
-        vm.prank(OWNER);
-        token.transferOwnership(newOwner);
-
-        assertEq(token.owner(), newOwner, "Ownership should transfer");
-        assertTrue(token.isExcludedFromBalanceLimit(newOwner), "New owner should be excluded from balance limit");
-    }
-
     function test_balanceLimit_UnlockedPoolCanReceiveAboveCap() public {
         _createToken(
             _emptySchedules(),
@@ -1277,12 +1254,279 @@ contract DopplerERC20V1Test is Test {
 
         vm.prank(address(0xa));
         token.delegate(address(0xa));
-        assertEq(token.getVotes(address(0xa)), 0, "Unreleased tokens should not vote");
+        assertEq(token.getVotes(address(0xa)), 1e24, "Delegation should include unreleased tokens");
 
         vm.warp(token.vestingStart() + 365 days);
         vm.prank(address(0xa));
         token.release(0, 0);
-        assertEq(token.getVotes(address(0xa)), 1e24, "Released tokens should count for votes");
+        assertEq(token.getVotes(address(0xa)), 1e24, "Release should not change delegated votes");
+    }
+
+    function test_votingPower_DoesNotAutoDelegateVestingAllocation() public {
+        address beneficiary = address(0xa);
+        _createSingleScheduleToken(beneficiary, 1e24, 0, 365 days);
+
+        assertEq(token.delegates(beneficiary), address(0), "Allocation should not auto-delegate");
+        assertEq(token.getVotes(beneficiary), 0, "Allocation should not create active votes");
+    }
+
+    function test_votingPower_PartialReleaseAndRedelegation() public {
+        address beneficiary = address(0xa);
+        address firstDelegate = address(0xb);
+        address secondDelegate = address(0xc);
+        uint256 allocation = 1e24;
+        _createSingleScheduleToken(beneficiary, allocation, 0, 100 days);
+
+        vm.prank(beneficiary);
+        token.delegate(firstDelegate);
+        assertEq(token.getVotes(firstDelegate), allocation, "Initial delegation should include unreleased tokens");
+
+        vm.warp(token.vestingStart() + 50 days);
+        vm.prank(beneficiary);
+        token.release(0, 0);
+        assertEq(token.getVotes(firstDelegate), allocation, "Partial release should not change delegated votes");
+
+        vm.prank(beneficiary);
+        token.delegate(secondDelegate);
+        assertEq(token.getVotes(firstDelegate), 0, "Redelegation should clear the previous delegate");
+        assertEq(token.getVotes(secondDelegate), allocation, "Redelegation should move all voting units");
+
+        vm.warp(token.vestingStart() + 100 days);
+        vm.prank(beneficiary);
+        token.release(0, 0);
+        assertEq(token.getVotes(secondDelegate), allocation, "Final release should not change delegated votes");
+    }
+
+    function test_votingPower_MultipleBeneficiaryClaimsRemainIsolated() public {
+        address beneficiaryA = address(0xa);
+        address beneficiaryB = address(0xb);
+        uint256 allocationA = 1e24;
+        uint256 allocationB = 2e24;
+
+        VestingSchedule[] memory schedules = new VestingSchedule[](1);
+        schedules[0] = VestingSchedule({ cliff: 0, duration: 365 days });
+        address[] memory beneficiaries = new address[](2);
+        beneficiaries[0] = beneficiaryA;
+        beneficiaries[1] = beneficiaryB;
+        uint256[] memory scheduleIds = new uint256[](2);
+        scheduleIds[0] = 0;
+        scheduleIds[1] = 0;
+        uint256[] memory amounts = new uint256[](2);
+        amounts[0] = allocationA;
+        amounts[1] = allocationB;
+        _createToken(schedules, beneficiaries, scheduleIds, amounts);
+
+        vm.prank(beneficiaryA);
+        token.delegate(beneficiaryA);
+        vm.prank(beneficiaryB);
+        token.delegate(beneficiaryB);
+
+        vm.warp(token.vestingStart() + 365 days);
+        token.releaseFor(beneficiaryA, 0, 0);
+        assertEq(token.getVotes(beneficiaryA), allocationA, "A's claim should preserve A's votes");
+        assertEq(token.getVotes(beneficiaryB), allocationB, "A's claim should not affect B's votes");
+
+        token.releaseFor(beneficiaryB, 0, 0);
+        assertEq(token.getVotes(beneficiaryA), allocationA, "B's claim should not affect A's votes");
+        assertEq(token.getVotes(beneficiaryB), allocationB, "B's claim should preserve B's votes");
+    }
+
+    function test_votingPower_ClaimBeforeDelegationIncludesLiquidAndUnreleasedTokens() public {
+        address beneficiary = address(0xa);
+        address delegatee = address(0xb);
+        uint256 allocation = 1e24;
+        _createSingleScheduleToken(beneficiary, allocation, 0, 100 days);
+
+        vm.warp(token.vestingStart() + 40 days);
+        vm.prank(beneficiary);
+        token.release(0, 0);
+
+        assertEq(token.getVotes(delegatee), 0, "Claim should not create votes before delegation");
+        assertEq(
+            token.balanceOf(beneficiary) + token.totalUnreleasedOf(beneficiary),
+            allocation,
+            "Claim should conserve beneficiary voting units"
+        );
+
+        vm.prank(beneficiary);
+        token.delegate(delegatee);
+        assertEq(token.getVotes(delegatee), allocation, "Delegation should include liquid and unreleased tokens");
+    }
+
+    function test_votingPower_DelegatingToZeroAfterClaimRemovesAllVotes() public {
+        address beneficiary = address(0xa);
+        address delegatee = address(0xb);
+        address nextDelegate = address(0xc);
+        uint256 allocation = 1e24;
+        _createSingleScheduleToken(beneficiary, allocation, 0, 100 days);
+
+        vm.prank(beneficiary);
+        token.delegate(delegatee);
+
+        vm.warp(token.vestingStart() + 50 days);
+        vm.prank(beneficiary);
+        token.release(0, 0);
+
+        vm.prank(beneficiary);
+        token.delegate(address(0));
+        assertEq(token.getVotes(delegatee), 0, "Opting out should remove every voting unit");
+
+        vm.warp(token.vestingStart() + 100 days);
+        vm.prank(beneficiary);
+        token.release(0, 0);
+        assertEq(token.getVotes(delegatee), 0, "Claim while undelegated should not restore votes");
+
+        vm.prank(beneficiary);
+        token.delegate(nextDelegate);
+        assertEq(token.getVotes(nextDelegate), allocation, "Later delegation should restore the exact allocation");
+    }
+
+    function test_votingPower_OrdinaryTransferAfterClaimMovesVotes() public {
+        address beneficiary = address(0xa);
+        address recipient = address(0xb);
+        address beneficiaryDelegate = address(0xc);
+        address recipientDelegate = address(0xd);
+        uint256 allocation = 1e24;
+        uint256 transferAmount = allocation / 4;
+        _createSingleScheduleToken(beneficiary, allocation, 0, 100 days);
+
+        vm.prank(beneficiary);
+        token.delegate(beneficiaryDelegate);
+        vm.prank(recipient);
+        token.delegate(recipientDelegate);
+
+        vm.warp(token.vestingStart() + 100 days);
+        vm.prank(beneficiary);
+        token.release(0, 0);
+
+        vm.prank(beneficiary);
+        token.transfer(recipient, transferAmount);
+
+        assertEq(
+            token.getVotes(beneficiaryDelegate),
+            allocation - transferAmount,
+            "Ordinary transfer should remove votes from the sender's delegate"
+        );
+        assertEq(
+            token.getVotes(recipientDelegate),
+            transferAmount,
+            "Ordinary transfer should add votes to the recipient's delegate"
+        );
+    }
+
+    function test_votingPower_BurnAfterPartialClaimReducesVotesAndVotingSupply() public {
+        address beneficiary = address(0xa);
+        address delegatee = address(0xb);
+        uint256 allocation = 1e24;
+        uint256 burnAmount = allocation / 5;
+        _createSingleScheduleToken(beneficiary, allocation, 0, 100 days);
+
+        vm.prank(beneficiary);
+        token.delegate(delegatee);
+
+        vm.warp(token.vestingStart() + 50 days);
+        vm.prank(beneficiary);
+        token.release(0, 0);
+        uint256 votingSupplyBefore = token.getVotesTotalSupply();
+
+        vm.prank(beneficiary);
+        token.burn(burnAmount);
+
+        assertEq(token.getVotes(delegatee), allocation - burnAmount, "Burn should remove delegated voting units");
+        assertEq(token.getVotesTotalSupply(), votingSupplyBefore - burnAmount, "Burn should reduce total voting supply");
+        assertEq(
+            token.balanceOf(beneficiary) + token.totalUnreleasedOf(beneficiary),
+            allocation - burnAmount,
+            "Burn should reduce voting units"
+        );
+    }
+
+    function test_votingPower_ReleaseAllAcrossSchedulesPreservesCurrentAndPastVotes() public {
+        address beneficiary = address(0xa);
+        address delegatee = address(0xb);
+        uint256 allocationA = 1e24;
+        uint256 allocationB = 2e24;
+        uint256 totalAllocation = allocationA + allocationB;
+
+        VestingSchedule[] memory schedules = new VestingSchedule[](2);
+        schedules[0] = VestingSchedule({ cliff: 0, duration: 100 days });
+        schedules[1] = VestingSchedule({ cliff: 50 days, duration: 200 days });
+        address[] memory beneficiaries = new address[](2);
+        beneficiaries[0] = beneficiary;
+        beneficiaries[1] = beneficiary;
+        uint256[] memory scheduleIds = new uint256[](2);
+        scheduleIds[0] = 0;
+        scheduleIds[1] = 1;
+        uint256[] memory amounts = new uint256[](2);
+        amounts[0] = allocationA;
+        amounts[1] = allocationB;
+        _createToken(schedules, beneficiaries, scheduleIds, amounts);
+
+        vm.prank(beneficiary);
+        token.delegate(delegatee);
+        vm.warp(token.vestingStart() + 200 days);
+
+        uint256 claimTimepoint = token.clock();
+        uint256 votingSupplyBefore = token.getVotesTotalSupply();
+        token.releaseFor(beneficiary, 0);
+
+        assertEq(token.getVotes(delegatee), totalAllocation, "Release-all should preserve current votes");
+        assertEq(token.totalUnreleasedOf(beneficiary), 0, "Release-all should clear unreleased voting units");
+        assertEq(token.balanceOf(beneficiary), totalAllocation, "Release-all should deliver every allocated token");
+        assertEq(token.getVotesTotalSupply(), votingSupplyBefore, "Release-all should not change voting supply");
+
+        vm.warp(token.clock() + 1);
+        assertEq(
+            token.getPastVotes(delegatee, claimTimepoint),
+            totalAllocation,
+            "Release-all should preserve historical votes at its timepoint"
+        );
+        assertEq(
+            token.getPastVotesTotalSupply(claimTimepoint),
+            votingSupplyBefore,
+            "Release-all should preserve historical voting supply"
+        );
+    }
+
+    function testFuzz_votingPower_PartialClaimAndRedelegationPreserveAllocation(
+        uint256 allocation,
+        uint64 elapsed,
+        uint256 requested
+    ) public {
+        address beneficiary = address(0xa);
+        address firstDelegate = address(0xb);
+        address secondDelegate = address(0xc);
+        uint64 duration = 365 days;
+        allocation = bound(allocation, 1e18, _maxPerAddress());
+        elapsed = uint64(bound(elapsed, 1, duration));
+        _createSingleScheduleToken(beneficiary, allocation, 0, duration);
+
+        vm.prank(beneficiary);
+        token.delegate(firstDelegate);
+        vm.warp(token.vestingStart() + elapsed);
+
+        uint256 available = token.computeAvailableVestedAmount(beneficiary, 0);
+        requested = bound(requested, 1, available);
+        vm.prank(beneficiary);
+        token.release(0, requested);
+
+        assertEq(token.getVotes(firstDelegate), allocation, "Partial claim should preserve delegated votes");
+        assertEq(token.balanceOf(beneficiary), requested, "Partial claim should transfer the requested amount");
+        assertEq(
+            token.totalUnreleasedOf(beneficiary),
+            allocation - requested,
+            "Partial claim should reduce unreleased voting units"
+        );
+        assertEq(
+            token.balanceOf(address(token)),
+            token.totalUnreleasedOf(beneficiary),
+            "Escrow balance should equal unreleased allocation"
+        );
+
+        vm.prank(beneficiary);
+        token.delegate(secondDelegate);
+        assertEq(token.getVotes(firstDelegate), 0, "Previous delegate should have zero votes");
+        assertEq(token.getVotes(secondDelegate), allocation, "Redelegation should move the exact allocation");
     }
 
     // =========================================================================
@@ -2328,14 +2572,5 @@ contract DopplerERC20V1Test is Test {
         _createToken(schedules, _emptyAddresses(), _emptyUints(), _emptyUints());
 
         assertEq(token.vestingScheduleCount(), 3, "Should return correct schedule count");
-    }
-
-    function test_votingPower_VestedTokensNotCountedBeforeRelease() public {
-        _createSingleScheduleToken(address(0xa), 1e24, 0, 365 days);
-
-        vm.prank(address(0xa));
-        token.delegate(address(0xa));
-
-        assertEq(token.getVotes(address(0xa)), 0, "Vested but unreleased tokens shouldn't count");
     }
 }

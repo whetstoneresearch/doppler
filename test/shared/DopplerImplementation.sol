@@ -63,6 +63,10 @@ contract DopplerImplementation is Doppler {
         earlyExit = true;
     }
 
+    function setTotalTokensSold(uint256 totalTokensSold) public {
+        state.totalTokensSold = totalTokensSold;
+    }
+
     function getExpectedAmountSoldWithEpochOffset(int256 offset) public view returns (uint256) {
         return _getExpectedAmountSoldWithEpochOffset(offset);
     }

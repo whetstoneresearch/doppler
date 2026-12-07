@@ -10,10 +10,11 @@ import { StateLibrary } from "@v4-core/libraries/StateLibrary.sol";
 import { TickMath } from "@v4-core/libraries/TickMath.sol";
 import { BalanceDelta } from "@v4-core/types/BalanceDelta.sol";
 import { Currency } from "@v4-core/types/Currency.sol";
+import { PoolId, PoolIdLibrary } from "@v4-core/types/PoolId.sol";
 import { PoolKey } from "@v4-core/types/PoolKey.sol";
 import { LiquidityAmounts } from "@v4-periphery/libraries/LiquidityAmounts.sol";
 import { Airlock } from "src/Airlock.sol";
-import { TopUpDistributor } from "src/TopUpDistributor.sol";
+
 import {
     ON_AFTER_SWAP_FLAG,
     ON_INITIALIZATION_FLAG,
@@ -27,6 +28,7 @@ import { StreamableFeesLockerV2 } from "src/lockers/StreamableFeesLockerV2.sol";
 import {
     ArrayLengthsMismatch,
     AssetData,
+    CallerNotRefundRecipient,
     DelegateAuthority,
     DopplerHookMigrator,
     DopplerHookNotEnabled,
@@ -66,8 +68,19 @@ struct InitData {
     uint256 proceedsShare;
 }
 
+contract RevertingMigrationRecipient {
+    receive() external payable {
+        revert();
+    }
+
+    function claim(DopplerHookMigrator migrator, PoolId poolId, address to) external {
+        migrator.claimMigrationRefund(poolId, to);
+    }
+}
+
 contract DopplerHookMigratorTest is Deployers {
     using StateLibrary for IPoolManager;
+    using PoolIdLibrary for PoolKey;
 
     // Small trick so we're making sure that the protocol owner will always be at the end of the beneficiaries array
     address PROTOCOL_OWNER = address(0xb055);
@@ -80,7 +93,6 @@ contract DopplerHookMigratorTest is Deployers {
     Airlock public airlock;
     DopplerHookMigrator public migrator;
     StreamableFeesLockerV2 public locker;
-    TopUpDistributor public topUpDistributor;
 
     bool isToken0;
     bool isUsingETH;
@@ -96,18 +108,15 @@ contract DopplerHookMigratorTest is Deployers {
 
         airlock = new Airlock(PROTOCOL_OWNER);
         locker = new StreamableFeesLockerV2(manager, PROTOCOL_OWNER);
-        topUpDistributor = new TopUpDistributor(address(airlock));
 
         uint160 hookFlags = Hooks.BEFORE_INITIALIZE_FLAG | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG
             | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG;
         address migratorAddress = address(uint160(hookFlags) ^ (0x4444 << 144));
         migrator = DopplerHookMigrator(payable(migratorAddress));
-        deployCodeTo("DopplerHookMigrator", abi.encode(airlock, manager, locker, topUpDistributor), migratorAddress);
+        deployCodeTo("DopplerHookMigrator", abi.encode(airlock, manager, locker), migratorAddress);
 
-        vm.startPrank(PROTOCOL_OWNER);
+        vm.prank(PROTOCOL_OWNER);
         locker.approveMigrator(address(migrator));
-        topUpDistributor.setPullUp(address(migrator), true);
-        vm.stopPrank();
     }
 
     /* --------------------------------------------------------------------------- */
@@ -118,7 +127,6 @@ contract DopplerHookMigratorTest is Deployers {
         assertEq(address(migrator.airlock()), address(airlock));
         assertEq(address(migrator.poolManager()), address(manager));
         assertEq(address(migrator.locker()), address(locker));
-        assertEq(address(migrator.TOP_UP_DISTRIBUTOR()), address(topUpDistributor));
     }
 
     /* --------------------------------------------------------------------------- */
@@ -344,11 +352,19 @@ contract DopplerHookMigratorTest is Deployers {
         (,, uint32 startDate,,) = locker.streams(poolKey.toId());
         assertGt(startDate, 0);
 
-        assertEq(currency0.balanceOf(address(migrator)), 0);
-        assertEq(currency1.balanceOf(address(migrator)), 0);
+        assertEq(
+            currency0.balanceOf(address(migrator)),
+            migrator.getTotalClaimableMigrationRefund(currency0),
+            "Currency0 refund liability must remain fully backed"
+        );
+        assertEq(
+            currency1.balanceOf(address(migrator)),
+            migrator.getTotalClaimableMigrationRefund(currency1),
+            "Currency1 refund liability must remain fully backed"
+        );
     }
 
-    function test_migrate_FuzzTickTwoSidedDoesNotRevert(int24 tick, uint32 balance0, uint32 balance1) public {
+    function test_migrate_FuzzUsableTickDoesNotRevert(int24 tick, uint32 balance0, uint32 balance1) public {
         vm.assume(balance0 > 1e6 && balance1 > 1e6);
 
         _generateInitData();
@@ -375,6 +391,181 @@ contract DopplerHookMigratorTest is Deployers {
         assertGt(startDate, 0);
     }
 
+    function test_migrate_ExactLowerBoundaryCreatesAbovePosition(bool assetIsToken0) public {
+        int24 tickSpacing = 10;
+        _assertBoundaryMigration(assetIsToken0, TickMath.minUsableTick(tickSpacing), tickSpacing, false, true);
+    }
+
+    function test_migrate_OneSpacingAboveLowerCreatesAbovePosition(bool assetIsToken0) public {
+        int24 tickSpacing = 10;
+        _assertBoundaryMigration(
+            assetIsToken0, TickMath.minUsableTick(tickSpacing) + tickSpacing, tickSpacing, false, true
+        );
+    }
+
+    function test_migrate_TwoSpacingsAboveLowerCreatesBothPositions(bool assetIsToken0) public {
+        int24 tickSpacing = 10;
+        _assertBoundaryMigration(
+            assetIsToken0, TickMath.minUsableTick(tickSpacing) + 2 * tickSpacing, tickSpacing, true, true
+        );
+    }
+
+    function test_migrate_TwoSpacingsBelowUpperCreatesBothPositions(bool assetIsToken0) public {
+        int24 tickSpacing = 10;
+        _assertBoundaryMigration(
+            assetIsToken0, TickMath.maxUsableTick(tickSpacing) - 2 * tickSpacing, tickSpacing, true, true
+        );
+    }
+
+    function test_migrate_OneSpacingBelowUpperCreatesBelowPosition(bool assetIsToken0) public {
+        int24 tickSpacing = 10;
+        _assertBoundaryMigration(
+            assetIsToken0, TickMath.maxUsableTick(tickSpacing) - tickSpacing, tickSpacing, true, false
+        );
+    }
+
+    function test_migrate_ExactUpperBoundaryCreatesBelowPosition(bool assetIsToken0) public {
+        int24 tickSpacing = 10;
+        _assertBoundaryMigration(assetIsToken0, TickMath.maxUsableTick(tickSpacing), tickSpacing, true, false);
+    }
+
+    function test_migrate_ReportedBalanceOneSpacingBelowUpper(bool assetIsToken0) public {
+        uint256 reportedNumeraireBalance = 339_848_794_959_585_845_669_353_189_090_636_548_190;
+        int24 tickSpacing = 10;
+        _assertBoundaryMigration(
+            assetIsToken0,
+            TickMath.maxUsableTick(tickSpacing) - tickSpacing,
+            tickSpacing,
+            true,
+            false,
+            reportedNumeraireBalance,
+            1e24
+        );
+    }
+
+    function test_migrate_ReportedBalanceOneSpacingAboveLower(bool assetIsToken0) public {
+        uint256 reportedNumeraireBalance = 339_848_794_959_585_845_669_353_189_090_636_548_190;
+        int24 tickSpacing = 10;
+        _assertBoundaryMigration(
+            assetIsToken0,
+            TickMath.minUsableTick(tickSpacing) + tickSpacing,
+            tickSpacing,
+            false,
+            true,
+            1e24,
+            reportedNumeraireBalance
+        );
+    }
+
+    function test_migrate_PullRefundWithRejectingRecipient() public {
+        currency0 = Currency.wrap(address(0));
+        asset = Currency.unwrap(currency1);
+        numeraire = address(0);
+        isToken0 = false;
+        isUsingETH = true;
+        initData = _defaultInitData(10);
+
+        _initialize();
+        _fundMigrator(BALANCE, BALANCE);
+
+        RevertingMigrationRecipient recipient = new RevertingMigrationRecipient();
+        vm.prank(address(airlock));
+        migrator.migrate(
+            Constants.SQRT_PRICE_1_1, Currency.unwrap(currency0), Currency.unwrap(currency1), address(recipient)
+        );
+
+        (, PoolKey memory poolKey,,,,,,) = migrator.getAssetData(Currency.unwrap(currency0), Currency.unwrap(currency1));
+        PoolId poolId = poolKey.toId();
+        (address refundRecipient,,, uint256 refund0, uint256 refund1) = migrator.getMigrationRefund(poolId);
+        assertEq(refundRecipient, address(recipient));
+        assertGt(refund0, 0, "Native refund should be credited");
+        assertGt(refund1, 0, "Token refund should be credited");
+
+        uint256 nativeLiability = migrator.getTotalClaimableMigrationRefund(currency0);
+        uint256 tokenLiability = migrator.getTotalClaimableMigrationRefund(currency1);
+        vm.expectRevert();
+        recipient.claim(migrator, poolId, address(recipient));
+
+        (address retainedRecipient,,, uint256 retainedRefund0, uint256 retainedRefund1) =
+            migrator.getMigrationRefund(poolId);
+        assertEq(retainedRecipient, address(recipient), "Failed claim should retain recipient");
+        assertEq(retainedRefund0, refund0, "Failed claim should retain native refund");
+        assertEq(retainedRefund1, refund1, "Failed claim should retain token refund");
+        assertEq(
+            migrator.getTotalClaimableMigrationRefund(currency0),
+            nativeLiability,
+            "Failed claim should retain native liability"
+        );
+        assertEq(
+            migrator.getTotalClaimableMigrationRefund(currency1),
+            tokenLiability,
+            "Failed claim should retain token liability"
+        );
+
+        address refundReceiver = makeAddr("REJECTING_RECIPIENT_REFUND_RECEIVER");
+        recipient.claim(migrator, poolId, refundReceiver);
+
+        assertEq(refundReceiver.balance, refund0, "Wrong native refund");
+        assertEq(currency1.balanceOf(refundReceiver), refund1, "Wrong token refund");
+        assertEq(address(migrator).balance, 0, "Native refund should be released");
+        assertEq(currency1.balanceOf(address(migrator)), 0, "Token refund should be released");
+    }
+
+    function test_migrate_RefundLiabilitiesIsolatedAcrossMigrations() public {
+        Currency sharedNumeraire = currency0;
+        Currency firstAsset = currency1;
+        uint256 boundaryBalance = 1e24;
+
+        _configurePair(sharedNumeraire, firstAsset, Currency.unwrap(firstAsset), 10);
+        _initialize();
+        _fundMigrator(boundaryBalance, boundaryBalance);
+        _migrate(TickMath.getSqrtPriceAtTick(TickMath.maxUsableTick(10)));
+
+        (, PoolKey memory firstPoolKey,,,,,,) =
+            migrator.getAssetData(Currency.unwrap(currency0), Currency.unwrap(currency1));
+        PoolId firstPoolId = firstPoolKey.toId();
+        (,,, uint256 firstRefund0, uint256 firstRefund1) = migrator.getMigrationRefund(firstPoolId);
+        assertEq(firstRefund0, boundaryBalance, "First launch should retain all boundary numeraire");
+
+        Currency secondAsset = deployMintAndApproveCurrency();
+        _configurePair(sharedNumeraire, secondAsset, Currency.unwrap(secondAsset), 10);
+        _initialize();
+        _fundMigrator(BALANCE, BALANCE);
+        _migrate();
+
+        (, PoolKey memory secondPoolKey,,,,,,) =
+            migrator.getAssetData(Currency.unwrap(currency0), Currency.unwrap(currency1));
+        PoolId secondPoolId = secondPoolKey.toId();
+
+        assertEq(
+            sharedNumeraire.balanceOf(address(migrator)),
+            migrator.getTotalClaimableMigrationRefund(sharedNumeraire),
+            "Shared numeraire liabilities must remain fully backed"
+        );
+        (
+            ,
+            address firstRefundCurrency0,
+            address firstRefundCurrency1,
+            uint256 unchangedRefund0,
+            uint256 unchangedRefund1
+        ) = _refundAsAddresses(firstPoolId);
+        assertEq(firstRefundCurrency0, Currency.unwrap(firstPoolKey.currency0));
+        assertEq(firstRefundCurrency1, Currency.unwrap(firstPoolKey.currency1));
+        assertEq(unchangedRefund0, firstRefund0, "First currency0 refund should remain unchanged");
+        assertEq(unchangedRefund1, firstRefund1, "First currency1 refund should remain unchanged");
+
+        address refundReceiver = makeAddr("SHARED_NUMERAIRE_REFUND_RECEIVER");
+        vm.startPrank(RECIPIENT);
+        migrator.claimMigrationRefund(firstPoolId, refundReceiver);
+        migrator.claimMigrationRefund(secondPoolId, refundReceiver);
+        vm.stopPrank();
+
+        assertEq(sharedNumeraire.balanceOf(address(migrator)), 0, "All shared numeraire refunds should be released");
+        assertEq(
+            migrator.getTotalClaimableMigrationRefund(sharedNumeraire), 0, "Shared numeraire liability should clear"
+        );
+    }
+
     function test_migrate_DistributesSplitToRecipient() public {
         _generateInitData();
         initData.proceedsRecipient = PROCEEDS_RECIPIENT;
@@ -392,8 +583,16 @@ contract DopplerHookMigratorTest is Deployers {
             assertEq(currency0.balanceOf(PROCEEDS_RECIPIENT), expectedSplit);
         }
 
-        assertEq(currency0.balanceOf(address(migrator)), 0);
-        assertEq(currency1.balanceOf(address(migrator)), 0);
+        assertEq(
+            currency0.balanceOf(address(migrator)),
+            migrator.getTotalClaimableMigrationRefund(currency0),
+            "Currency0 refund liability must remain fully backed"
+        );
+        assertEq(
+            currency1.balanceOf(address(migrator)),
+            migrator.getTotalClaimableMigrationRefund(currency1),
+            "Currency1 refund liability must remain fully backed"
+        );
     }
 
     function test_migrate_NoSplitDistribution() public {
@@ -406,8 +605,16 @@ contract DopplerHookMigratorTest is Deployers {
         assertEq(currency0.balanceOf(PROCEEDS_RECIPIENT), 0);
         assertEq(currency1.balanceOf(PROCEEDS_RECIPIENT), 0);
 
-        assertEq(currency0.balanceOf(address(migrator)), 0);
-        assertEq(currency1.balanceOf(address(migrator)), 0);
+        assertEq(
+            currency0.balanceOf(address(migrator)),
+            migrator.getTotalClaimableMigrationRefund(currency0),
+            "Currency0 refund liability must remain fully backed"
+        );
+        assertEq(
+            currency1.balanceOf(address(migrator)),
+            migrator.getTotalClaimableMigrationRefund(currency1),
+            "Currency1 refund liability must remain fully backed"
+        );
     }
 
     function test_migrate_DistributesSplitWithETH() public {
@@ -446,8 +653,16 @@ contract DopplerHookMigratorTest is Deployers {
         uint256 expectedSplit = BALANCE * initData.proceedsShare / 1e18;
         assertEq(PROCEEDS_RECIPIENT.balance - recipientBalanceBefore, expectedSplit);
 
-        assertEq(address(migrator).balance, 0);
-        assertEq(currency1.balanceOf(address(migrator)), 0);
+        assertEq(
+            address(migrator).balance,
+            migrator.getTotalClaimableMigrationRefund(currency0),
+            "Native refund liability must remain fully backed"
+        );
+        assertEq(
+            currency1.balanceOf(address(migrator)),
+            migrator.getTotalClaimableMigrationRefund(currency1),
+            "Currency1 refund liability must remain fully backed"
+        );
     }
 
     function test_migrate_SetsInitialDynamicFee() public {
@@ -849,6 +1064,105 @@ contract DopplerHookMigratorTest is Deployers {
     /*                                     Utils                                      */
     /* ------------------------------------------------------------------------------ */
 
+    function _assertBoundaryMigration(
+        bool assetIsToken0,
+        int24 tick,
+        int24 tickSpacing,
+        bool expectBelowPosition,
+        bool expectAbovePosition
+    ) internal {
+        uint256 boundaryBalance0 = expectBelowPosition && expectAbovePosition && tick > 0 ? 1e8 : 1e24;
+        uint256 boundaryBalance1 = expectBelowPosition && expectAbovePosition && tick < 0 ? 1e8 : 1e24;
+        _assertBoundaryMigration(
+            assetIsToken0,
+            tick,
+            tickSpacing,
+            expectBelowPosition,
+            expectAbovePosition,
+            boundaryBalance0,
+            boundaryBalance1
+        );
+    }
+
+    function _assertBoundaryMigration(
+        bool assetIsToken0,
+        int24 tick,
+        int24 tickSpacing,
+        bool expectBelowPosition,
+        bool expectAbovePosition,
+        uint256 boundaryBalance0,
+        uint256 boundaryBalance1
+    ) internal {
+        isToken0 = assetIsToken0;
+        isUsingETH = false;
+        asset = isToken0 ? Currency.unwrap(currency0) : Currency.unwrap(currency1);
+        numeraire = isToken0 ? Currency.unwrap(currency1) : Currency.unwrap(currency0);
+        initData = InitData({
+            feeOrInitialDynamicFee: 3000,
+            useDynamicFee: false,
+            tickSpacing: tickSpacing,
+            lockDuration: 30 days,
+            beneficiaries: generateBeneficiaries(PROTOCOL_OWNER, 0),
+            dopplerHookMigrator: address(0),
+            onInitializationCalldata: new bytes(0),
+            proceedsRecipient: address(0),
+            proceedsShare: 0
+        });
+
+        _initialize();
+        _fundMigrator(boundaryBalance0, boundaryBalance1);
+        _migrate(TickMath.getSqrtPriceAtTick(tick));
+
+        (, PoolKey memory poolKey,,,,,,) = migrator.getAssetData(Currency.unwrap(currency0), Currency.unwrap(currency1));
+        int24 lowerTick = TickMath.minUsableTick(tickSpacing);
+        int24 upperTick = TickMath.maxUsableTick(tickSpacing);
+        int24 alignedTick = tick / tickSpacing * tickSpacing;
+
+        if (expectBelowPosition) {
+            (uint128 belowLiquidity,,) = manager.getPositionInfo(
+                poolKey.toId(), address(locker), lowerTick, alignedTick - tickSpacing, bytes32(0)
+            );
+            assertGt(belowLiquidity, 0, "Below-price position should have liquidity");
+        }
+
+        if (expectAbovePosition) {
+            (uint128 aboveLiquidity,,) = manager.getPositionInfo(
+                poolKey.toId(), address(locker), alignedTick + tickSpacing, upperTick, bytes32(0)
+            );
+            assertGt(aboveLiquidity, 0, "Above-price position should have liquidity");
+        }
+
+        PoolId poolId = poolKey.toId();
+        (address refundRecipient,,, uint256 refund0, uint256 refund1) = migrator.getMigrationRefund(poolId);
+        assertEq(refundRecipient, RECIPIENT, "Wrong refund recipient");
+        assertEq(currency0.balanceOf(address(migrator)), refund0, "Currency0 refund must remain in migrator");
+        assertEq(currency1.balanceOf(address(migrator)), refund1, "Currency1 refund must remain in migrator");
+        assertEq(migrator.getTotalClaimableMigrationRefund(currency0), refund0, "Wrong currency0 liability");
+        assertEq(migrator.getTotalClaimableMigrationRefund(currency1), refund1, "Wrong currency1 liability");
+
+        if (!expectBelowPosition) {
+            assertEq(refund1, boundaryBalance1, "All unused currency1 should be claimable");
+        }
+        if (!expectAbovePosition) {
+            assertEq(refund0, boundaryBalance0, "All unused currency0 should be claimable");
+        }
+
+        vm.prank(makeAddr("UNAUTHORIZED_REFUND_CALLER"));
+        vm.expectRevert(CallerNotRefundRecipient.selector);
+        migrator.claimMigrationRefund(poolId, makeAddr("UNAUTHORIZED_REFUND_RECEIVER"));
+
+        address refundReceiver = makeAddr("REFUND_RECEIVER");
+        vm.prank(RECIPIENT);
+        migrator.claimMigrationRefund(poolId, refundReceiver);
+
+        assertEq(currency0.balanceOf(refundReceiver), refund0, "Wrong claimed currency0");
+        assertEq(currency1.balanceOf(refundReceiver), refund1, "Wrong claimed currency1");
+        assertEq(currency0.balanceOf(address(migrator)), 0, "Migrator should release currency0 refund");
+        assertEq(currency1.balanceOf(address(migrator)), 0, "Migrator should release currency1 refund");
+        assertEq(currency0.balanceOf(address(locker)), 0, "Locker should not retain unused currency0");
+        assertEq(currency1.balanceOf(address(locker)), 0, "Locker should not retain unused currency1");
+    }
+
     function _singleAddr(address value) private pure returns (address[] memory addrs) {
         addrs = new address[](1);
         addrs[0] = value;
@@ -857,6 +1171,48 @@ contract DopplerHookMigratorTest is Deployers {
     function _singleFlag(uint256 value) private pure returns (uint256[] memory flags) {
         flags = new uint256[](1);
         flags[0] = value;
+    }
+
+    function _configurePair(Currency first, Currency second, address asset_, int24 tickSpacing) internal {
+        if (Currency.unwrap(first) < Currency.unwrap(second)) {
+            currency0 = first;
+            currency1 = second;
+        } else {
+            currency0 = second;
+            currency1 = first;
+        }
+
+        asset = asset_;
+        numeraire = asset_ == Currency.unwrap(first) ? Currency.unwrap(second) : Currency.unwrap(first);
+        isToken0 = asset_ == Currency.unwrap(currency0);
+        isUsingETH = Currency.unwrap(currency0) == address(0);
+        initData = _defaultInitData(tickSpacing);
+    }
+
+    function _defaultInitData(int24 tickSpacing) internal view returns (InitData memory) {
+        return InitData({
+            feeOrInitialDynamicFee: 3000,
+            useDynamicFee: false,
+            tickSpacing: tickSpacing,
+            lockDuration: 30 days,
+            beneficiaries: generateBeneficiaries(PROTOCOL_OWNER, 0),
+            dopplerHookMigrator: address(0),
+            onInitializationCalldata: new bytes(0),
+            proceedsRecipient: address(0),
+            proceedsShare: 0
+        });
+    }
+
+    function _refundAsAddresses(PoolId poolId)
+        internal
+        view
+        returns (address recipient, address refundCurrency0, address refundCurrency1, uint256 amount0, uint256 amount1)
+    {
+        Currency storedCurrency0;
+        Currency storedCurrency1;
+        (recipient, storedCurrency0, storedCurrency1, amount0, amount1) = migrator.getMigrationRefund(poolId);
+        refundCurrency0 = Currency.unwrap(storedCurrency0);
+        refundCurrency1 = Currency.unwrap(storedCurrency1);
     }
 
     function _initialize() internal {

@@ -3,6 +3,8 @@ pragma solidity ^0.8.13;
 
 /// forge-config: default.isolate = true
 
+import { ERC20 } from "@solmate/tokens/ERC20.sol";
+import { WETH } from "@solmate/tokens/WETH.sol";
 import { IUniswapV3Factory } from "@v3-core/interfaces/IUniswapV3Factory.sol";
 import { IUniswapV3Pool } from "@v3-core/interfaces/IUniswapV3Pool.sol";
 import { ISwapRouter } from "@v3-periphery/interfaces/ISwapRouter.sol";
@@ -15,10 +17,8 @@ import { PoolSwapTest } from "@v4-core/test/PoolSwapTest.sol";
 import { Currency } from "@v4-core/types/Currency.sol";
 import { PoolKey } from "@v4-core/types/PoolKey.sol";
 import { LibClone } from "solady/utils/LibClone.sol";
-import { ERC20 } from "solmate/src/tokens/ERC20.sol";
-import { WETH } from "solmate/src/tokens/WETH.sol";
 import { Airlock, CreateParams, ModuleState } from "src/Airlock.sol";
-import { TopUpDistributor } from "src/TopUpDistributor.sol";
+
 import { GovernanceFactory } from "src/governance/GovernanceFactory.sol";
 import { LaunchpadGovernanceFactory } from "src/governance/LaunchpadGovernanceFactory.sol";
 import { NoOpGovernanceFactory } from "src/governance/NoOpGovernanceFactory.sol";
@@ -125,7 +125,6 @@ contract GasBenchmark is Deployers {
     NoOpMigrator public noOpMigrator;
     UniswapV2MigratorSplit public v2Migrator;
     StreamableFeesLockerV2 public locker;
-    TopUpDistributor public topUpDistributor;
     DopplerHookMigrator public hookMigrator;
     uint256 internal saltNonce;
     uint256 internal v4SaltCursor;
@@ -151,10 +150,8 @@ contract GasBenchmark is Deployers {
             new LockableUniswapV3Initializer(address(airlock), IUniswapV3Factory(UNISWAP_V3_FACTORY_MAINNET));
 
         noOpMigrator = new NoOpMigrator(address(airlock));
-        topUpDistributor = new TopUpDistributor(address(airlock));
-        v2Migrator = new UniswapV2MigratorSplit(
-            address(airlock), IUniswapV2Factory(UNISWAP_V2_FACTORY_MAINNET), topUpDistributor, WETH_MAINNET
-        );
+        v2Migrator =
+            new UniswapV2MigratorSplit(address(airlock), IUniswapV2Factory(UNISWAP_V2_FACTORY_MAINNET), WETH_MAINNET);
 
         locker = new StreamableFeesLockerV2(IPoolManager(address(manager)), AIRLOCK_OWNER);
         hookMigrator = DopplerHookMigrator(
@@ -166,9 +163,7 @@ contract GasBenchmark is Deployers {
                 ))
         );
         deployCodeTo(
-            "DopplerHookMigrator",
-            abi.encode(address(airlock), address(manager), locker, topUpDistributor),
-            address(hookMigrator)
+            "DopplerHookMigrator", abi.encode(address(airlock), address(manager), locker), address(hookMigrator)
         );
 
         address[] memory modules = new address[](10);
@@ -198,8 +193,6 @@ contract GasBenchmark is Deployers {
         vm.startPrank(AIRLOCK_OWNER);
         airlock.setModuleState(modules, states);
         locker.approveMigrator(address(hookMigrator));
-        topUpDistributor.setPullUp(address(hookMigrator), true);
-        topUpDistributor.setPullUp(address(v2Migrator), true);
         vm.stopPrank();
     }
 
@@ -1118,7 +1111,7 @@ contract GasBenchmark is Deployers {
         if (governanceKind == GovernanceKind.LaunchpadGovernanceFactory) {
             return (launchpadGovernanceFactory, abi.encode(LAUNCHPAD_MULTISIG));
         }
-        return (governanceFactory, abi.encode("Test Token", uint48(7200), uint32(50_400), uint256(0)));
+        return (governanceFactory, abi.encode("Test Token", uint48(1 days), uint32(7 days), uint256(0)));
     }
 
     function _predictTimelock(GovernanceKind governanceKind) internal view returns (address) {
@@ -1292,15 +1285,15 @@ contract GasBenchmark is Deployers {
         ISwapRouter(UNISWAP_V3_ROUTER_MAINNET)
             .exactInputSingle(
                 ISwapRouter.ExactInputSingleParams({
-                tokenIn: WETH_MAINNET,
-                tokenOut: asset,
-                fee: 3000,
-                recipient: address(0x666),
-                deadline: block.timestamp,
-                amountIn: 1000 ether,
-                amountOutMinimum: 0,
-                sqrtPriceLimitX96: priceLimit
-            })
+                    tokenIn: WETH_MAINNET,
+                    tokenOut: asset,
+                    fee: 3000,
+                    recipient: address(0x666),
+                    deadline: block.timestamp,
+                    amountIn: 1000 ether,
+                    amountOutMinimum: 0,
+                    sqrtPriceLimitX96: priceLimit
+                })
             );
 
         (, int24 currentTick,,,,,) = IUniswapV3Pool(pool).slot0();

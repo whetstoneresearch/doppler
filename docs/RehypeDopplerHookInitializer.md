@@ -188,7 +188,7 @@ Integrator fees use a separate claim path:
 
 All claim functions are `nonReentrant`.
 
-This feature is specific to `RehypeDopplerHookInitializer`. Rehype migrator initialization data and claim behavior are unchanged.
+This feature is specific to `RehypeDopplerHookInitializer`. The deprecated [`RehypeDopplerHookMigrator`](../legacy/docs/RehypeDopplerHookMigrator.md) is archived under `legacy/` and is not part of the active build.
 
 ## Readable State
 

@@ -301,6 +301,12 @@ contract RehypeDopplerHookInitializer is BaseDopplerHookInitializer, FeesManager
             return (feeCurrency, hookDelta);
         }
 
+        getHookFees[poolId].fees0 = 0;
+        getHookFees[poolId].fees1 = 0;
+        if (integratorFeeShare != 0) {
+            delete getPendingIntegratorFees[poolId];
+        }
+
         PoolInfo storage poolInfo = getPoolInfo[poolId];
         bool isToken0 = key.currency0 == Currency.wrap(poolInfo.asset);
         bool isNumeraireToken0 = key.currency0 == Currency.wrap(poolInfo.numeraire);
@@ -422,27 +428,21 @@ contract RehypeDopplerHookInitializer is BaseDopplerHookInitializer, FeesManager
         if (shouldSwap && swapAmountIn > 0) {
             Currency outputCurrency = zeroForOne ? key.currency1 : key.currency0;
             if (outputCurrency.balanceOf(address(poolManager)) > swapAmountOut) {
-                uint160 postSwapSqrtPrice;
-                (postSwapSqrtPrice, swapAmountOut, swapAmountIn) = _executeSwap(key, zeroForOne, swapAmountIn);
+                (sqrtPriceX96, swapAmountOut, swapAmountIn) = _executeSwap(key, zeroForOne, swapAmountIn);
                 lpAmount0 = zeroForOne ? lpAmount0 - swapAmountIn : lpAmount0 + swapAmountOut;
                 lpAmount1 = zeroForOne ? lpAmount1 + swapAmountOut : lpAmount1 - swapAmountIn;
-                BalanceDelta liquidityDelta =
-                    _addFullRangeLiquidity(key, position, lpAmount0, lpAmount1, postSwapSqrtPrice);
-                balance0 = uint256(
-                    int256(zeroForOne ? balance0 - swapAmountIn : balance0 + swapAmountOut) + liquidityDelta.amount0()
-                );
-                balance1 = uint256(
-                    int256(zeroForOne ? balance1 + swapAmountOut : balance1 - swapAmountIn) + liquidityDelta.amount1()
-                );
+                balance0 = zeroForOne ? balance0 - swapAmountIn : balance0 + swapAmountOut;
+                balance1 = zeroForOne ? balance1 + swapAmountOut : balance1 - swapAmountIn;
             }
         }
 
+        BalanceDelta liquidityDelta = _addFullRangeLiquidity(key, position, lpAmount0, lpAmount1, sqrtPriceX96);
+        balance0 = uint256(int256(balance0) + liquidityDelta.amount0());
+        balance1 = uint256(int256(balance1) + liquidityDelta.amount1());
+
         getHookFees[poolId].beneficiaryFees0 += uint128(balance0);
         getHookFees[poolId].beneficiaryFees1 += uint128(balance1);
-        getHookFees[poolId].fees0 = 0;
-        getHookFees[poolId].fees1 = 0;
         if (integratorFeeShare != 0) {
-            delete getPendingIntegratorFees[poolId];
             _applyIntegratorSettlement(poolId, key, integratorConfig, integratorSettlement);
         }
 

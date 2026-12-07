@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { LockableUniswapV3Initializer } from "src/initializers/LockableUniswapV3Initializer.sol";
 
@@ -20,8 +21,10 @@ abstract contract DeployLockableUniswapV3Initializer is DeployBase {
         address airlock
     ) internal returns (address lockableUniswapV3Initializer) {
         address uniswapV3Factory = context.config.get(context.chainId, "uniswap_v3_factory").toAddress();
-        bytes memory initCode =
-            abi.encodePacked(type(LockableUniswapV3Initializer).creationCode, abi.encode(airlock, uniswapV3Factory));
+        bytes memory initCode = abi.encodePacked(
+            vm.getCode("src/initializers/LockableUniswapV3Initializer.sol:LockableUniswapV3Initializer"),
+            abi.encode(airlock, uniswapV3Factory)
+        );
 
         bool alreadyDeployed;
         (lockableUniswapV3Initializer, alreadyDeployed) = _deployOrUseExistingVersionedCreate3(
@@ -74,6 +77,12 @@ contract DeployLockableUniswapV3InitializerScriptEthereum is DeployLockableUnisw
     }
 }
 
+contract DeployLockableUniswapV3InitializerScriptBsc is DeployLockableUniswapV3InitializerScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployLockableUniswapV3InitializerScriptMonad is DeployLockableUniswapV3InitializerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -83,6 +92,12 @@ contract DeployLockableUniswapV3InitializerScriptMonad is DeployLockableUniswapV
 contract DeployLockableUniswapV3InitializerScriptRobinhood is DeployLockableUniswapV3InitializerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployLockableUniswapV3InitializerScriptArc is DeployLockableUniswapV3InitializerScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -101,5 +116,13 @@ contract DeployLockableUniswapV3InitializerScriptArbitrum is DeployLockableUnisw
 contract DeployLockableUniswapV3InitializerScriptBaseSepolia is DeployLockableUniswapV3InitializerScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployLockableUniswapV3InitializerScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets(
+            "script/deploy/DeployLockableUniswapV3Initializer.s.sol:DeployLockableUniswapV3InitializerScript"
+        );
     }
 }

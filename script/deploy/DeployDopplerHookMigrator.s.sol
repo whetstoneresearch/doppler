@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import { Hooks } from "@v4-core/libraries/Hooks.sol";
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { DopplerHookMigrator } from "src/migrators/DopplerHookMigrator.sol";
 
@@ -14,28 +15,26 @@ uint160 constant DOPPLER_HOOK_MIGRATOR_FLAGS = uint160(
 abstract contract DeployDopplerHookMigrator is DeployBase {
     function _deployDopplerHookMigrator(DeployContext memory context) internal returns (address dopplerHookMigrator) {
         address airlock = context.config.get(context.chainId, "airlock").toAddress();
-        address topUpDistributor = context.config.get(context.chainId, "top_up_distributor").toAddress();
         address locker = context.config.get(context.chainId, "streamable_fees_locker_v2").toAddress();
-        return _deployDopplerHookMigrator(context, airlock, topUpDistributor, locker);
+        return _deployDopplerHookMigrator(context, airlock, locker);
     }
 
     function _deployDopplerHookMigrator(
         DeployContext memory context,
         address airlock,
-        address topUpDistributor,
         address locker
     ) internal returns (address dopplerHookMigrator) {
         address poolManager = context.config.get(context.chainId, "uniswap_v4_pool_manager").toAddress();
         bytes memory initCode = abi.encodePacked(
-            type(DopplerHookMigrator).creationCode, abi.encode(airlock, poolManager, locker, topUpDistributor)
+            vm.getCode("src/migrators/DopplerHookMigrator.sol:DopplerHookMigrator"),
+            abi.encode(airlock, poolManager, locker)
         );
-        (bytes32 salt, address expected) =
-            _mineDopplerHookMigratorSalt(context, airlock, poolManager, locker, topUpDistributor);
+        (bytes32 salt, address expected) = _mineDopplerHookMigratorSalt(context, airlock, poolManager, locker);
 
         bool alreadyDeployed;
         (dopplerHookMigrator, alreadyDeployed) = _deployOrUseExistingCreate3(context, salt, expected, initCode);
 
-        _verifyDopplerHookMigratorDeployment(dopplerHookMigrator, airlock, poolManager, locker, topUpDistributor);
+        _verifyDopplerHookMigratorDeployment(dopplerHookMigrator, airlock, poolManager, locker);
         _setConfigAddress(context, "doppler_hook_migrator", dopplerHookMigrator);
 
         if (alreadyDeployed) {
@@ -49,8 +48,7 @@ abstract contract DeployDopplerHookMigrator is DeployBase {
         DeployContext memory context,
         address airlock,
         address poolManager,
-        address locker,
-        address topUpDistributor
+        address locker
     ) internal view returns (bytes32 salt, address expected) {
         bytes32 baseSalt = context.protocolDeployer
             .generateSalt(type(DopplerHookMigrator).name, DOPPLER_HOOK_MIGRATOR_VERSION);
@@ -62,7 +60,7 @@ abstract contract DeployDopplerHookMigrator is DeployBase {
             if (
                 uint160(expected) & Hooks.ALL_HOOK_MASK == DOPPLER_HOOK_MIGRATOR_FLAGS
                     && (expected.code.length == 0
-                        || _isDopplerHookMigratorDeployment(expected, airlock, poolManager, locker, topUpDistributor))
+                        || _isDopplerHookMigratorDeployment(expected, airlock, poolManager, locker))
                     && expected != 0x8bBbE586F9A902c15A759FC134A99a2d28bc20c4
                     && expected != 0xF848fEa3329185529B50228BCb36f3B5A60960C4
             ) {
@@ -77,15 +75,11 @@ abstract contract DeployDopplerHookMigrator is DeployBase {
         address addr,
         address airlock,
         address poolManager,
-        address locker,
-        address topUpDistributor
+        address locker
     ) internal view returns (bool) {
         return _staticAddressMatches(addr, abi.encodeWithSelector(bytes4(keccak256("airlock()"))), airlock)
             && _staticAddressMatches(addr, abi.encodeWithSelector(bytes4(keccak256("poolManager()"))), poolManager)
-            && _staticAddressMatches(addr, abi.encodeWithSelector(bytes4(keccak256("locker()"))), locker)
-            && _staticAddressMatches(
-            addr, abi.encodeWithSelector(bytes4(keccak256("TOP_UP_DISTRIBUTOR()"))), topUpDistributor
-        );
+            && _staticAddressMatches(addr, abi.encodeWithSelector(bytes4(keccak256("locker()"))), locker);
     }
 
     function _staticAddressMatches(
@@ -101,14 +95,12 @@ abstract contract DeployDopplerHookMigrator is DeployBase {
         address addr,
         address airlock,
         address poolManager,
-        address locker,
-        address topUpDistributor
+        address locker
     ) internal view {
         DopplerHookMigrator migrator = DopplerHookMigrator(payable(addr));
         require(address(migrator.airlock()) == airlock, "DopplerHookMigrator airlock mismatch");
         require(address(migrator.poolManager()) == poolManager, "DopplerHookMigrator pool manager mismatch");
         require(address(migrator.locker()) == locker, "DopplerHookMigrator locker mismatch");
-        require(address(migrator.TOP_UP_DISTRIBUTOR()) == topUpDistributor, "DopplerHookMigrator top-up mismatch");
     }
 }
 
@@ -132,6 +124,12 @@ contract DeployDopplerHookMigratorScriptEthereum is DeployDopplerHookMigratorScr
     }
 }
 
+contract DeployDopplerHookMigratorScriptBsc is DeployDopplerHookMigratorScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployDopplerHookMigratorScriptMonad is DeployDopplerHookMigratorScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -141,6 +139,12 @@ contract DeployDopplerHookMigratorScriptMonad is DeployDopplerHookMigratorScript
 contract DeployDopplerHookMigratorScriptRobinhood is DeployDopplerHookMigratorScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployDopplerHookMigratorScriptArc is DeployDopplerHookMigratorScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -159,5 +163,11 @@ contract DeployDopplerHookMigratorScriptArbitrum is DeployDopplerHookMigratorScr
 contract DeployDopplerHookMigratorScriptBaseSepolia is DeployDopplerHookMigratorScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployDopplerHookMigratorScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/deploy/DeployDopplerHookMigrator.s.sol:DeployDopplerHookMigratorScript");
     }
 }

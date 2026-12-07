@@ -1,4 +1,5 @@
 [1.address]
+rehype_doppler_hook_migrator = "0x660740D7d6Fb2C8998Fa3ffF459cceB9Ac12C84B"
 uniswap_v4_position_manager = "0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e"
 clone_erc20_factory = "0xe7Df2A4520C26a2D4Dedb3a7585BFBcd30eABA6e"
 clone_erc20_votes_factory = "0x5A92bFfbc01ea0396A9c7D4154d36d4EAF2e483E"
@@ -12,6 +13,10 @@ uniswap_v4_migrator_hook = "0x4053D4fa966cbdCC20Ec62070aC8814De8bEE500"
 clone_derc20_v2_votes_factory = "0x16F5ACB64F4FA17296E942C51d3395aDC318f9e1"
 uniswap_v4_migrator_split = "0xa1b06BE4f2fC347d194240D79EDa9F40CCAd9732"
 uniswap_v4_migrator_split_hook = "0x103aB8804e66bC272840940CBa0ad34729c4e500"
+top_up_distributor = "0x435312320C0330B1999746753551CdFbD83aD814"
+
+[56.address]
+swap_restrictor_doppler_hook = "0xC8B56E57C592f542574EcD4293082dE856d67a58"
 
 [11155111]
 endpoint_url = "${ETH_SEPOLIA_RPC_URL}"
@@ -52,6 +57,7 @@ rehype_doppler_hook_migrator = "0xea95DfdF69B90c65C827070852F7039D6aF6Dd7b"
 governance_factory = "0x9F309D79BEe3E8b2f56FaCF74b7195Df176c8F61"
 
 [8453.address]
+rehype_doppler_hook_migrator = "0x660740D7d6Fb2C8998Fa3ffF459cceB9Ac12C84B"
 token_factory_80 = "0xf0B5141dD9096254B2ca624dff26024f46087229"
 clone_derc20_v2_votes_factory = "0x16F5ACB64F4FA17296E942C51d3395aDC318f9e1"
 decay_multicurve_initializer_hook = "0xbB7784A4d481184283Ed89619A3e3ed143e1Adc0"
@@ -60,6 +66,7 @@ uniswap_v4_position_manager = "0x7C5f5A4bBd8fD63184577525326123B519429bDc"
 streamable_fees_locker = "0x0A00775D71a42cd33D62780003035e7F5b47bD3A"
 uniswap_v4_migrator_split = "0xa1b06BE4f2fC347d194240D79EDa9F40CCAd9732"
 uniswap_v4_migrator_split_hook = "0x103aB8804e66bC272840940CBa0ad34729c4e500"
+top_up_distributor = "0x435312320C0330B1999746753551CdFbD83aD814"
 
 [130]
 endpoint_url = "${UNICHAIN_MAINNET_RPC_URL}"
@@ -78,12 +85,14 @@ no_op_migrator = "0x917da361072ce968acd810bbfc9b64079426ebf0"
 uniswap_v3_factory = "0x1F98400000000000000000000000000000000003"
 
 [143.address]
+rehype_doppler_hook_migrator = "0x660740D7d6Fb2C8998Fa3ffF459cceB9Ac12C84B"
 token_factory_80 = "0xf0B5141dD9096254B2ca624dff26024f46087229"
 clone_derc20_v2_votes_factory = "0x16F5ACB64F4FA17296E942C51d3395aDC318f9e1"
 uniswap_v4_position_manager = "0x5b7eC4a94fF9beDb700fb82aB09d5846972F4016"
 streamable_fees_locker = "0x63f8C8F9beFaab2FaCD7Ece0b0242f78B920Ee90"
 uniswap_v4_migrator_split = "0xa1b06BE4f2fC347d194240D79EDa9F40CCAd9732"
 uniswap_v4_migrator_split_hook = "0x103aB8804e66bC272840940CBa0ad34729c4e500"
+top_up_distributor = "0x435312320C0330B1999746753551CdFbD83aD814"
 
 [4326]
 endpoint_url = "${MEGAETH_MAINNET_RPC_URL}"
@@ -100,7 +109,13 @@ no_op_migrator = "0x233A71A7bB928b1357A1Ebf454298320989Ca5B5"
 no_op_governance_factory = "0xddAE8B3eD08184682f7Bc32B74d943cEEfEab638"
 uniswap_v4_pool_manager = "0xacb7e78fa05d562e0a5d3089ec896d57d057d38e"
 
+[4663.address]
+rehype_doppler_hook_migrator = "0x660740D7d6Fb2C8998Fa3ffF459cceB9Ac12C84B"
+swap_restrictor_doppler_hook = "0xC16c826F75338A5Ea626f94f8992191B4ce5abA2"
+top_up_distributor = "0x46adee7595d48b1Ec53090e9bc78e1E69Fa0eF06"
+
 [84532.address]
+rehype_doppler_hook_migrator = "0x5E2A91F8eBE288e0AA76a0C1A47877Ded801e90d"
 token_factory_80 = "0xf0B5141dD9096254B2ca624dff26024f46087229"
 clone_erc20_factory = "0xbf4Ca4D527c9760A884df31292f72E9AcA503045"
 clone_erc20_votes_factory = "0x9a497a9fB78e49984B9d260abA1F4AD6321D4D92"
@@ -115,6 +130,7 @@ uniswap_v4_migrator_split = "0xa1b06BE4f2fC347d194240D79EDa9F40CCAd9732"
 uniswap_v4_migrator_split_hook = "0x103aB8804e66bC272840940CBa0ad34729c4e500"
 decay_multicurve_initializer_hook = "0xbB7784A4d481184283Ed89619A3e3ed143e1Adc0"
 decay_multicurve_initializer = "0xD59cE43E53D69F190E15d9822Fb4540dCcc91178"
+top_up_distributor = "0x435312320C0330B1999746753551CdFbD83aD814"
 
 [1301]
 endpoint_url = "${UNICHAIN_SEPOLIA_RPC_URL}"
@@ -166,3 +182,8 @@ airlock_multisig = "0x0abCf819FD57C9f0141628410fFC273405E44426"
 airlock = "0xDe3599a2eC440B296373a983C85C365DA55d9dFA"
 no_op_migrator = "0x233A71A7bB928b1357A1Ebf454298320989Ca5B5"
 no_op_governance_factory = "0xddAE8B3eD08184682f7Bc32B74d943cEEfEab638"
+
+[42161.address]
+rehype_doppler_hook_migrator = "0x660740D7d6Fb2C8998Fa3ffF459cceB9Ac12C84B"
+swap_restrictor_doppler_hook = "0xC16c826F75338A5Ea626f94f8992191B4ce5abA2"
+top_up_distributor = "0x46adee7595d48b1Ec53090e9bc78e1E69Fa0eF06"

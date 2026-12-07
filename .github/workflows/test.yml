@@ -53,21 +53,21 @@ jobs:
         run: >-
           forge test -vvv --via-ir
           --match-contract
-          "^(AirlockTest|DopplerCreateXDeployerTest|DopplerERC20V1FactoryTest|DopplerERC20V1Test|DopplerERC20V1MaxBalanceIntegrationTest|DN404FactoryTest|DopplerDN404Test|TopUpDistributorTest|TopUpDistributorInvariantTest|ProceedsSplitterTest|StreamableFeesLockerV2Test)$"
+          "^(AirlockTest|DopplerCreateXDeployerTest|DopplerERC20V1FactoryTest|DopplerERC20V1Test|DopplerERC20V1MaxBalanceIntegrationTest|DN404FactoryTest|DopplerDN404Test|GovernanceFactoryTest|ProceedsSplitterTest|StreamableFeesLockerV2Test|UniswapV2MigratorTest)$"
         id: test-core
 
       - name: Run primary initializer and launch tests
         run: >-
           forge test -vvv --via-ir
           --match-contract
-          "^(BaseDopplerHookTest|MiniV4ManagerTest|DopplerHookMulticurveInitializerTest|DopplerHookInitializerTest|LockableUniswapV3InitializerTest|UniswapV4InitializerTest|BundlerIntegrationTest|BundlerVestingIntegrationTest|BundlerUnsupportedInitializersIntegrationTest|SwapRestrictorDopplerHookTest|DopplerLensTest)$"
+          "^(BaseDopplerHookTest|MiniV4ManagerTest|DopplerTest|DopplerToken0Test|DopplerHookMulticurveInitializerTest|DopplerHookInitializerTest|LockableUniswapV3InitializerTest|UniswapV4InitializerTest|BundlerIntegrationTest|BundlerVestingIntegrationTest|BundlerUnsupportedInitializersIntegrationTest|DopplerLensTest)$"
         id: test-launch
 
       - name: Run Rehype and migrator tests
         run: >-
           forge test -vvv --via-ir
           --match-contract
-          "^(BeneficiaryDataTest|FeesManagerTest|FeesManagerInvariants|CalculateExcessTest|RebalanceFeesTest|RehypeDopplerHookInitializerTest|RehypeDopplerHookIntegrationTest|RehyperInvariantTests|CalculateExcessMigratorTest|RebalanceFeesMigratorTest|RehypeDopplerHookMigratorTest|RehypeDopplerHookMigratorIntegrationTest|RehypeMigratorInvariantTests|DopplerHookMigratorTest|DopplerHookMigratorIntegrationTest)$"
+          "^(BeneficiaryDataTest|FeesManagerTest|FeesManagerInvariants|CalculateExcessTest|RebalanceFeesTest|RehypeDopplerHookInitializerTest|RehypeDopplerHookIntegrationTest|RehyperInvariantTests|DopplerHookMigratorTest|DopplerHookMigratorIntegrationTest)$"
         id: test-rehype
 
       - name: Run Base Sepolia production-path fork test

@@ -1,5 +1,6 @@
 import { parseArgs } from 'util';
 import { readdir } from 'node:fs/promises';
+import { toEventSelector } from 'viem';
 
 type ChainDetails = {
   name: string;
@@ -9,8 +10,10 @@ type ChainDetails = {
 
 const supportedChainIds: Record<number, true> = {
   1: true,
+  56: true,
   143: true,
   4663: true,
+  5042: true,
   8453: true,
   42161: true,
   84532: true,
@@ -35,11 +38,8 @@ const supportedContractNames: Record<string, true> = {
   NoOpMigrator: true,
   Quoter: true,
   RehypeDopplerHookInitializer: true,
-  RehypeDopplerHookMigrator: true,
   StreamableFeesLockerV2: true,
-  SwapRestrictorDopplerHook: true,
   TimelockFactory: true,
-  TopUpDistributor: true,
   UniswapV2Locker: true,
   UniswapV2MigratorSplit: true,
   UniswapV4Initializer: true,
@@ -51,6 +51,11 @@ const chains: { [chainId: string]: ChainDetails } = {
     explorerUrl: 'https://etherscan.io',
     isTestnet: false,
   },
+  56: {
+    name: 'BNB Smart Chain',
+    explorerUrl: 'https://bscscan.com',
+    isTestnet: false,
+  },
   143: {
     name: 'Monad Mainnet',
     explorerUrl: 'https://monadscan.com',
@@ -59,6 +64,11 @@ const chains: { [chainId: string]: ChainDetails } = {
   4663: {
     name: 'Robinhood Mainnet',
     explorerUrl: 'https://robinhoodchain.blockscout.com',
+    isTestnet: false,
+  },
+  5042: {
+    name: 'Arc Mainnet',
+    explorerUrl: 'https://explorer.arc.io',
     isTestnet: false,
   },
   8453: {
@@ -92,9 +102,25 @@ type Transaction = {
   }[];
 }
 
+type Receipt = {
+  status?: string | number;
+  transactionHash: `0x${string}`;
+  contractAddress?: null | `0x${string}`;
+  blockTimestamp?: null | string | number;
+  logs?: {
+    address: string;
+    topics: string[];
+    data: string;
+    blockTimestamp?: null | string | number;
+    removed?: boolean;
+  }[];
+};
+
 type Broadcast = {
   transactions: Transaction[];
-  commit: string;
+  receipts?: Receipt[];
+  pending?: string[];
+  commit?: null | string;
   chain: number;
   timestamp: number;
 }
@@ -107,6 +133,7 @@ type Deployment = {
   commit: null | string;
   timestamp: number;
   source: 'broadcast' | 'manual';
+  confirmed?: boolean;
 };
 
 type ManualDeployment = Omit<Deployment, 'source' | 'arguments'> & {
@@ -181,17 +208,29 @@ function getDeploymentIdentity(deployment: Deployment): string {
   return [
     deployment.contractName,
     deployment.contractAddress.toLowerCase(),
-    normalizeTimestamp(deployment.timestamp),
+    deployment.hash?.toLowerCase() ?? normalizeTimestamp(deployment.timestamp),
   ].join(':');
 }
 
 function dedupeDeployments(deployments: Deployment[]): Deployment[] {
   const dedupedDeployments: { [key: string]: Deployment } = {};
+  const confirmedAddresses = new Set(deployments
+    .filter((deployment) => deployment.confirmed)
+    .map((deployment) => deployment.contractAddress.toLowerCase()));
 
   deployments.forEach((deployment) => {
+    if (!deployment.confirmed && confirmedAddresses.has(deployment.contractAddress.toLowerCase())) {
+      return;
+    }
     const key = getDeploymentIdentity(deployment);
 
-    if (!dedupedDeployments[key] || isPreferredDeployment(deployment, dedupedDeployments[key])) {
+    const current = dedupedDeployments[key];
+    // A later Foundry snapshot is not a later deployment of the same transaction.
+    if (!current
+      || normalizeTimestamp(deployment.timestamp) < normalizeTimestamp(current.timestamp)
+      || (normalizeTimestamp(deployment.timestamp) === normalizeTimestamp(current.timestamp)
+        && isPreferredDeployment(deployment, current))
+    ) {
       dedupedDeployments[key] = deployment;
     }
   });
@@ -276,22 +315,116 @@ async function loadManualDeployments(): Promise<ManualDeployments> {
   return manualDeployments;
 }
 
+const createXAddress = '0xba5ed099633d3b313e4d5f7bdc1305d3c28ba5ed';
+const creationEvents: Record<string, true> = {
+  [toEventSelector('ContractCreation(address)')]: true,
+  [toEventSelector('ContractCreation(address,bytes32)')]: true,
+};
+const deployedEvent = toEventSelector('Deployed(address,address)');
+
+function addBroadcastDeployments(
+  deployments: { [chainId: string]: Deployment[] },
+  broadcast: Broadcast,
+): void {
+  const receipts = broadcast.receipts ?? [];
+  const successfulReceipts = receipts.filter((receipt) => Number(receipt.status) === 1);
+  const creationReceipts = new Map<string, Receipt>();
+  const deployers = new Set(broadcast.transactions
+    .filter((transaction) => transaction.function?.startsWith('deployCreate'))
+    .map((transaction) => transaction.contractAddress.toLowerCase()));
+
+  for (const receipt of successfulReceipts) {
+    if (receipt.contractAddress) {
+      creationReceipts.set(receipt.contractAddress.toLowerCase(), receipt);
+    }
+    for (const log of receipt.logs ?? []) {
+      if (log.removed) continue;
+      const word = log.address.toLowerCase() === createXAddress && creationEvents[log.topics[0]] === true
+        ? log.topics[1]
+        : deployers.has(log.address.toLowerCase()) && log.topics[0] === deployedEvent
+          ? log.data
+          : undefined;
+      if (word && /^0x0{24}[0-9a-f]{40}$/i.test(word)) {
+        creationReceipts.set(`0x${word.slice(-40)}`.toLowerCase(), receipt);
+      }
+    }
+  }
+
+  for (const transaction of broadcast.transactions) {
+    const contracts = [
+      ...(transaction.transactionType === 'CREATE' || transaction.transactionType === 'CREATE2'
+        ? [{ contractName: transaction.contractName, address: transaction.contractAddress, arguments: transaction.arguments }]
+        : []),
+      ...(transaction.additionalContracts ?? []).map((additional) => ({
+        contractName: additional.contractName, address: additional.address, arguments: [],
+      })),
+    ];
+    // Old CREATE3 artifacts only name the deployment in a subsequent StdConfig call.
+    // The config supplies a name, never proof that an address was deployed.
+    const isConfig = transaction.function === 'set(string,address)' && transaction.arguments?.length === 2;
+    if (isConfig) {
+      const [name, address] = transaction.arguments;
+      contracts.push({
+        contractName: name.split('_').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(''),
+        address: address as `0x${string}`,
+        arguments: [],
+      });
+    }
+    if (!contracts.some((contract) => isNonEmptyContractName(contract.contractName))) continue;
+
+    // Foundry's transactions[].hash can be shuffled. Match creations, not array order
+    // or hashes, and carry the parent's receipt to constructor-created children.
+    const matches = new Map<string, Receipt>();
+    for (const contract of contracts) {
+      const receipt = creationReceipts.get(contract.address.toLowerCase());
+      if (receipt) matches.set(receipt.transactionHash.toLowerCase(), receipt);
+    }
+    if (matches.size > 1) {
+      console.warn(`Conflicting creation receipts on chain ${broadcast.chain}; skipping transaction ${transaction.hash}`);
+      continue;
+    }
+    let receipt = matches.values().next().value as Receipt | undefined;
+    const isCreateX = transaction.contractAddress.toLowerCase() === createXAddress
+      || transaction.function?.startsWith('deployCreate');
+    if (!receipt && !isCreateX && !isConfig) {
+      receipt = successfulReceipts.find((candidate) =>
+        candidate.transactionHash.toLowerCase() === transaction.hash?.toLowerCase());
+    }
+    if (!receipt && (receipts.length > 0 || isConfig)) {
+      continue;
+    }
+    if (!receipt && (!transaction.hash
+      || broadcast.pending?.some((hash) => hash.toLowerCase() === transaction.hash?.toLowerCase())
+    )) continue;
+
+    // Some RPCs persist an incorrect log.blockTimestamp extension. Only use a
+    // receipt-level timestamp, otherwise retain Foundry's broadcast timestamp.
+    const blockTimestamp = receipt?.blockTimestamp;
+    for (const contract of contracts) {
+      if (!isNonEmptyContractName(contract.contractName)) continue;
+      addDeployment(deployments, broadcast.chain, {
+        contractName: contract.contractName,
+        contractAddress: contract.address,
+        hash: receipt?.transactionHash ?? transaction.hash,
+        arguments: contract.arguments,
+        commit: broadcast.commit ?? null,
+        timestamp: blockTimestamp == null ? broadcast.timestamp : Number(blockTimestamp),
+        source: 'broadcast',
+        confirmed: receipt !== undefined,
+      });
+    }
+  }
+}
+
 async function generateHistoryLogs(): Promise<void> {
   // First let's find all the broadcast files generated by Foundry
   const broadcastFiles = await readdir('./broadcast', {
     recursive: true,
   });
 
-  // Then we keep only the .json files and filter out the dry runs and multi broadcasts.
-  // If a run only has a run-latest.json file, we still need to process it.
-  const jsonFiles = broadcastFiles
-    .filter((file) => file.endsWith('.json')
-      && !file.includes('dry') && !file.startsWith('multi'))
-    .filter((file) => {
-      if (!file.includes('-latest')) return true;
-      const scriptName = file.split('-latest')[0];
-      return !broadcastFiles.some((f) => f.startsWith(scriptName) && !f.includes('-latest') && f.endsWith('.json'));
-    });
+  // Include latest snapshots too: they may contain receipts absent from older files.
+  const jsonFiles = broadcastFiles.filter((file) =>
+    file.endsWith('.json') && !file.includes('dry') && !file.startsWith('multi'));
 
   // Then we're going to iterate over each file to fetch the deployments
   const deployments: { [chainId: string]: Deployment[] } = {};
@@ -301,51 +434,7 @@ async function generateHistoryLogs(): Promise<void> {
     const raw = Bun.file(filePath);
     const broadcast: Broadcast = await raw.json();
 
-    for (const transaction of broadcast.transactions) {
-      const transactionContractName = transaction.contractName;
-      const transactionHash = transaction.hash;
-
-      if ((transaction.transactionType === 'CREATE' || transaction.transactionType === 'CREATE2')
-        && transactionHash !== null
-        && isNonEmptyContractName(transactionContractName)
-      ) {
-        addDeployment(deployments, broadcast.chain, {
-          contractName: transactionContractName,
-          contractAddress: transaction.contractAddress,
-          hash: transactionHash,
-          arguments: transaction.arguments,
-          commit: broadcast.commit,
-          timestamp: broadcast.timestamp,
-          source: 'broadcast',
-        });
-      }
-    }
-
-    // Also process additionalContracts from individual chain broadcasts
-    for (const transaction of broadcast.transactions) {
-      const transactionHash = transaction.hash;
-
-      if (transaction.additionalContracts) {
-        for (const additional of transaction.additionalContracts) {
-          const additionalContractName = additional.contractName;
-
-          if ((additional.transactionType === 'CREATE' || additional.transactionType === 'CREATE2')
-            && isNonEmptyContractName(additionalContractName)
-            && transactionHash !== null
-          ) {
-            addDeployment(deployments, broadcast.chain, {
-              contractName: additionalContractName,
-              contractAddress: additional.address,
-              hash: transactionHash,
-              arguments: [],
-              commit: broadcast.commit,
-              timestamp: broadcast.timestamp,
-              source: 'broadcast',
-            });
-          }
-        }
-      }
-    }
+    addBroadcastDeployments(deployments, broadcast);
   }
 
   // Foundry now supports multichain broadcasts but these files must be handled differently
@@ -353,15 +442,8 @@ async function generateHistoryLogs(): Promise<void> {
     recursive: true,
   });
 
-  // Filter to JSON files, excluding dry runs. For -latest dirs, only include if no timestamped version exists.
   const additionalJsonFiles = multiBroadcastFiles
-    .filter((file) => file.endsWith('.json') && !file.includes('dry'))
-    .filter((file) => {
-      if (!file.includes('-latest')) return true;
-      // Check if a timestamped version exists for this script
-      const scriptName = file.split('-latest')[0];
-      return !multiBroadcastFiles.some((f) => f.startsWith(scriptName) && !f.includes('-latest') && f.endsWith('.json'));
-    });
+    .filter((file) => file.endsWith('.json') && !file.includes('dry'));
 
   for (const file of additionalJsonFiles) {
     const filePath = `./broadcast/multi/${file}`;
@@ -371,78 +453,7 @@ async function generateHistoryLogs(): Promise<void> {
     } = await raw.json();
 
     for (const broadcast of multi.deployments) {
-      // Check if this broadcast has any contracts deployed via additionalContracts
-      const hasAdditionalContracts = broadcast.transactions.some(tx =>
-        tx.additionalContracts.some(ac =>
-          (ac.transactionType === 'CREATE' || ac.transactionType === 'CREATE2')
-          && isNonEmptyContractName(ac.contractName)
-        )
-      );
-
-      for (const transaction of broadcast.transactions) {
-        const transactionContractName = transaction.contractName;
-        const transactionHash = transaction.hash;
-
-        if ((
-          transaction.transactionType === 'CREATE' || transaction.transactionType === 'CREATE2')
-          && transactionHash !== null
-          && isNonEmptyContractName(transactionContractName)
-        ) {
-          addDeployment(deployments, broadcast.chain, {
-            contractName: transactionContractName,
-            contractAddress: transaction.contractAddress,
-            hash: transactionHash,
-            arguments: transaction.arguments,
-            commit: broadcast.commit,
-            timestamp: broadcast.timestamp,
-            source: 'broadcast',
-          });
-        }
-
-        // A bit tricky but we also need to check if contracts were deployed as additional contracts
-        for (const additional of transaction.additionalContracts) {
-          const additionalContractName = additional.contractName;
-
-          if ((additional.transactionType === 'CREATE' || additional.transactionType === 'CREATE2')
-            && isNonEmptyContractName(additionalContractName)
-            && transactionHash !== null
-          ) {
-            addDeployment(deployments, broadcast.chain, {
-              contractName: additionalContractName,
-              contractAddress: additional.address,
-              hash: transactionHash,
-              arguments: [],
-              commit: broadcast.commit,
-              timestamp: broadcast.timestamp,
-              source: 'broadcast',
-            });
-          }
-        }
-
-        // Handle CREATE3 deployments recorded via StdConfig.set(string,address) calls
-        // Only use this fallback if no contracts were deployed via additionalContracts
-        // These have function "set(string,address)" and arguments [contractName, deployedAddress]
-        if (!hasAdditionalContracts
-          && transaction.transactionType === 'CALL'
-          && transaction.function === 'set(string,address)'
-          && transaction.arguments?.length === 2
-          && transactionHash !== null
-        ) {
-          const [contractName, deployedAddress] = transaction.arguments;
-          // Convert snake_case config name to PascalCase contract name (e.g., "airlock" -> "Airlock")
-          const formattedName = contractName.split('_').map((s: string) => s.charAt(0).toUpperCase() + s.slice(1)).join('');
-
-          addDeployment(deployments, broadcast.chain, {
-            contractName: formattedName,
-            contractAddress: deployedAddress as `0x${string}`,
-            hash: transactionHash,
-            arguments: [],
-            commit: broadcast.commit,
-            timestamp: broadcast.timestamp,
-            source: 'broadcast',
-          });
-        }
-      }
+      addBroadcastDeployments(deployments, broadcast);
     }
   }
 
@@ -456,6 +467,7 @@ async function generateHistoryLogs(): Promise<void> {
         arguments: deployment.arguments ?? [],
         commit: deployment.commit ?? null,
         source: 'manual',
+        confirmed: deployment.hash != null,
       });
     });
   }

@@ -6,6 +6,7 @@ import { IHooks } from "@v4-core/interfaces/IHooks.sol";
 import { IPoolManager } from "@v4-core/interfaces/IPoolManager.sol";
 import { IUnlockCallback } from "@v4-core/interfaces/callback/IUnlockCallback.sol";
 import { CustomRevert } from "@v4-core/libraries/CustomRevert.sol";
+import { FullMath } from "@v4-core/libraries/FullMath.sol";
 import { Hooks } from "@v4-core/libraries/Hooks.sol";
 import { StateLibrary } from "@v4-core/libraries/StateLibrary.sol";
 import { TickMath } from "@v4-core/libraries/TickMath.sol";
@@ -574,6 +575,59 @@ contract RehypeDopplerHookIntegrationTest is Deployers {
 
         assertTrue(beneficiaryFees0 + airlockOwnerFees0 > 0, "Total fees0 should be > 0");
         assertTrue(beneficiaryFees1 + airlockOwnerFees1 > 0, "Total fees1 should be > 0");
+    }
+
+    /// @dev Reinvests LP share when pending fees are already balanced at the current price
+    function test_swap_ReinvestsLpShareWhenFeesAreAlreadyBalanced() public {
+        (bool isToken0,) = _createTokenWithConfig(
+            bytes32(uint256(12_345)), uint24(3000), _fullLpDistribution(), FeeRoutingMode.DirectBuyback
+        );
+
+        // Small enough for the fees it generates to stay within `EPSILON` of the balance seeded below
+        IPoolManager.SwapParams memory swapParams = IPoolManager.SwapParams({
+            zeroForOne: !isToken0,
+            amountSpecified: -1e8,
+            sqrtPriceLimitX96: !isToken0 ? TickMath.MIN_SQRT_PRICE + 1 : TickMath.MAX_SQRT_PRICE - 1
+        });
+
+        // Fees below `EPSILON` are left pending, so this first swap only tells us the price at which the second one
+        // will process them
+        uint256 snapshotId = vm.snapshotState();
+        swapRouter.swap(poolKey, swapParams, PoolSwapTest.TestSettings(false, false), new bytes(0));
+        (uint160 sqrtPriceX96,,,) = manager.getSlot0(poolId);
+        vm.revertToState(snapshotId);
+
+        uint256 lpFees0 = 1e15;
+        uint256 lpFees1 = FullMath.mulDiv(lpFees0, uint256(sqrtPriceX96) * uint256(sqrtPriceX96), 1 << 192);
+        _seedPendingHookFees(lpFees0, lpFees1);
+
+        swapRouter.swap(poolKey, swapParams, PoolSwapTest.TestSettings(false, false), new bytes(0));
+
+        (,, uint128 liquidity,) = rehypeDopplerHook.getPosition(poolId);
+        (,, uint128 beneficiaryFees0, uint128 beneficiaryFees1,,,) = rehypeDopplerHook.getHookFees(poolId);
+
+        assertGt(liquidity, 0, "Expected liquidity to increase");
+        assertLt(
+            uint256(beneficiaryFees0) + uint256(beneficiaryFees1),
+            (lpFees0 + lpFees1) / 100,
+            "Unexpected beneficiary fees"
+        );
+    }
+
+    /// @dev Writes pending fees straight into the hook, both currencies are also transferred to keep it solvent
+    function _seedPendingHookFees(uint256 fees0, uint256 fees1) internal {
+        // `getHookFees` is the 9th storage slot, `fees0` and `fees1` are packed together in its first one
+        bytes32 slot = keccak256(abi.encode(poolId, uint256(8)));
+        vm.store(address(rehypeDopplerHook), slot, bytes32(fees0 | (fees1 << 128)));
+
+        (uint128 seededFees0, uint128 seededFees1,,,,,) = rehypeDopplerHook.getHookFees(poolId);
+        assertEq(uint256(seededFees0), fees0, "Wrong storage slot for fees0");
+        assertEq(uint256(seededFees1), fees1, "Wrong storage slot for fees1");
+
+        address token0 = Currency.unwrap(poolKey.currency0);
+        address token1 = Currency.unwrap(poolKey.currency1);
+        deal(token0, address(rehypeDopplerHook), poolKey.currency0.balanceOf(address(rehypeDopplerHook)) + fees0);
+        deal(token1, address(rehypeDopplerHook), poolKey.currency1.balanceOf(address(rehypeDopplerHook)) + fees1);
     }
 
     function test_property_rehypothecationAccounting_AllSwapPermutations() public {
@@ -2145,6 +2199,19 @@ contract RehypeDopplerHookIntegrationTest is Deployers {
         });
     }
 
+    function _fullLpDistribution() internal pure returns (FeeDistributionInfo memory feeDistribution) {
+        return FeeDistributionInfo({
+            assetFeesToAssetBuybackWad: 0,
+            assetFeesToNumeraireBuybackWad: 0,
+            assetFeesToBeneficiaryWad: 0,
+            assetFeesToLpWad: uint64(WAD),
+            numeraireFeesToAssetBuybackWad: 0,
+            numeraireFeesToNumeraireBuybackWad: 0,
+            numeraireFeesToBeneficiaryWad: 0,
+            numeraireFeesToLpWad: uint64(WAD)
+        });
+    }
+
     function _grossFeeFromNetOutput(uint256 netOutput, uint24 feeRate) internal pure returns (uint256) {
         return netOutput * feeRate / (SWAP_FEE_DENOMINATOR - feeRate);
     }
@@ -2356,7 +2423,7 @@ contract RehypeDopplerHookIntegrationTest is Deployers {
             tokenFactory: ITokenFactory(tokenFactory),
             tokenFactoryData: dopplerERC20V1FactoryData(name, symbol, "TOKEN_URI", 0, 0, address(0), new address[](0)),
             governanceFactory: IGovernanceFactory(governanceFactory),
-            governanceFactoryData: abi.encode("Test Token", 7200, 50_400, 0),
+            governanceFactoryData: abi.encode("Test Token", 1 days, 7 days, 0),
             poolInitializer: IPoolInitializer(initializer),
             poolInitializerData: abi.encode(initData),
             liquidityMigrator: ILiquidityMigrator(mockLiquidityMigrator),
@@ -2515,7 +2582,7 @@ contract RehypeDopplerHookIntegrationTest is Deployers {
             tokenFactory: ITokenFactory(tokenFactory),
             tokenFactoryData: dopplerERC20V1FactoryData(name, symbol, "TOKEN_URI", 0, 0, address(0), new address[](0)),
             governanceFactory: IGovernanceFactory(governanceFactory),
-            governanceFactoryData: abi.encode("Test Token", 7200, 50_400, 0),
+            governanceFactoryData: abi.encode("Test Token", 1 days, 7 days, 0),
             poolInitializer: IPoolInitializer(initializer),
             poolInitializerData: abi.encode(initData),
             liquidityMigrator: ILiquidityMigrator(mockLiquidityMigrator),
@@ -2820,7 +2887,7 @@ contract RehypeDopplerHookIntegrationTest is Deployers {
             tokenFactory: ITokenFactory(tokenFactory),
             tokenFactoryData: dopplerERC20V1FactoryData(name, symbol, "TOKEN_URI", 0, 0, address(0), new address[](0)),
             governanceFactory: IGovernanceFactory(governanceFactory),
-            governanceFactoryData: abi.encode("Test Token", 7200, 50_400, 0),
+            governanceFactoryData: abi.encode("Test Token", 1 days, 7 days, 0),
             poolInitializer: IPoolInitializer(initializer),
             poolInitializerData: abi.encode(initData),
             liquidityMigrator: ILiquidityMigrator(mockLiquidityMigrator),

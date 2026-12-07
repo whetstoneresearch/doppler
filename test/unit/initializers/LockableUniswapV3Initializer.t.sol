@@ -354,15 +354,15 @@ contract LockableUniswapV3InitializerTest is Test {
         ISwapRouter(UNISWAP_V3_ROUTER_MAINNET)
             .exactInputSingle(
                 ISwapRouter.ExactInputSingleParams({
-                tokenIn: numeraire,
-                tokenOut: asset,
-                fee: 3000,
-                recipient: address(0x666),
-                deadline: block.timestamp,
-                amountIn: amountIn,
-                amountOutMinimum: 0,
-                sqrtPriceLimitX96: 0
-            })
+                    tokenIn: numeraire,
+                    tokenOut: asset,
+                    fee: 3000,
+                    recipient: address(0x666),
+                    deadline: block.timestamp,
+                    amountIn: amountIn,
+                    amountOutMinimum: 0,
+                    sqrtPriceLimitX96: 0
+                })
             );
 
         uint256 expectedFees1 = amountIn - amountIn * 3000 / 1_000_000;
@@ -424,15 +424,15 @@ contract LockableUniswapV3InitializerTest is Test {
         ISwapRouter(UNISWAP_V3_ROUTER_MAINNET)
             .exactInputSingle(
                 ISwapRouter.ExactInputSingleParams({
-                tokenIn: 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2,
-                tokenOut: address(token),
-                fee: 3000,
-                recipient: address(0x666),
-                deadline: block.timestamp,
-                amountIn: 1000 ether,
-                amountOutMinimum: 0,
-                sqrtPriceLimitX96: priceLimit
-            })
+                    tokenIn: 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2,
+                    tokenOut: address(token),
+                    fee: 3000,
+                    recipient: address(0x666),
+                    deadline: block.timestamp,
+                    amountIn: 1000 ether,
+                    amountOutMinimum: 0,
+                    sqrtPriceLimitX96: priceLimit
+                })
             );
 
         // (, currentTick,,,,,) = IUniswapV3Pool(pool).slot0();
@@ -460,6 +460,116 @@ contract LockableUniswapV3InitializerTest is Test {
         assertEq(IUniswapV3Pool(pool).liquidity(), 0, "Pool liquidity is not empty");
         assertEq(ERC20(token0).balanceOf(address(initializer)), 0, "Initializer balance0 is not zero");
         assertEq(ERC20(token1).balanceOf(address(initializer)), 0, "Initializer balance1 is not zero");
+    }
+
+    function test_exitLiquidity_ReturnsFarTickPrice() public {
+        DopplerERC20V1 token = _deployToken();
+        while (address(token) < address(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2)) {
+            token = _deployToken();
+        }
+        token.approve(address(initializer), type(uint256).max);
+
+        // Asset is token1, so the far tick (migration threshold) is `tickLower`
+        int24 tickLower = DEFAULT_LOWER_TICK;
+        int24 tickUpper = DEFAULT_UPPER_TICK;
+
+        address pool = initializer.initialize(
+            address(token),
+            address(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2),
+            1e27,
+            bytes32(0),
+            abi.encode(
+                InitData({
+                    fee: 3000,
+                    tickLower: tickLower,
+                    tickUpper: tickUpper,
+                    numPositions: DEFAULT_NUM_POSITIONS,
+                    maxShareToBeSold: DEFAULT_MAX_SHARE_TO_BE_SOLD,
+                    beneficiaries: new BeneficiaryData[](0)
+                })
+            )
+        );
+
+        deal(address(this), 100_000_000 ether);
+        WETH(payable(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2)).deposit{ value: 100_000_000 ether }();
+        WETH(payable(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2)).approve(UNISWAP_V3_ROUTER_MAINNET, type(uint256).max);
+
+        ISwapRouter(UNISWAP_V3_ROUTER_MAINNET)
+            .exactInputSingle(
+                ISwapRouter.ExactInputSingleParams({
+                    tokenIn: 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2,
+                    tokenOut: address(token),
+                    fee: 3000,
+                    recipient: address(0x666),
+                    deadline: block.timestamp,
+                    amountIn: 100_000_000 ether,
+                    amountOutMinimum: 0,
+                    sqrtPriceLimitX96: TickMath.getSqrtPriceAtTick(tickLower - 20_000)
+                })
+            );
+
+        (uint160 spotSqrtPriceX96, int24 spotTick,,,,,) = IUniswapV3Pool(pool).slot0();
+        assertLt(spotTick, tickLower, "Spot tick should be below far tick");
+
+        (uint160 sqrtPriceX96,,,,,,) = initializer.exitLiquidity(pool);
+
+        assertEq(sqrtPriceX96, TickMath.getSqrtPriceAtTick(tickLower), "Price should match far tick");
+        assertNotEq(sqrtPriceX96, spotSqrtPriceX96, "Returned price should differ from spot price");
+    }
+
+    function test_exitLiquidity_ReturnsFarTickPriceWhenAssetIsToken0() public {
+        DopplerERC20V1 token = _deployToken();
+        while (address(token) > address(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2)) {
+            token = _deployToken();
+        }
+        token.approve(address(initializer), type(uint256).max);
+
+        // Asset is token0, so the far tick (migration threshold) is `tickUpper`
+        int24 tickLower = -DEFAULT_UPPER_TICK;
+        int24 tickUpper = -DEFAULT_LOWER_TICK;
+
+        address pool = initializer.initialize(
+            address(token),
+            address(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2),
+            1e27,
+            bytes32(0),
+            abi.encode(
+                InitData({
+                    fee: 3000,
+                    tickLower: tickLower,
+                    tickUpper: tickUpper,
+                    numPositions: DEFAULT_NUM_POSITIONS,
+                    maxShareToBeSold: DEFAULT_MAX_SHARE_TO_BE_SOLD,
+                    beneficiaries: new BeneficiaryData[](0)
+                })
+            )
+        );
+
+        deal(address(this), 100_000_000 ether);
+        WETH(payable(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2)).deposit{ value: 100_000_000 ether }();
+        WETH(payable(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2)).approve(UNISWAP_V3_ROUTER_MAINNET, type(uint256).max);
+
+        ISwapRouter(UNISWAP_V3_ROUTER_MAINNET)
+            .exactInputSingle(
+                ISwapRouter.ExactInputSingleParams({
+                    tokenIn: 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2,
+                    tokenOut: address(token),
+                    fee: 3000,
+                    recipient: address(0x666),
+                    deadline: block.timestamp,
+                    amountIn: 100_000_000 ether,
+                    amountOutMinimum: 0,
+                    sqrtPriceLimitX96: TickMath.getSqrtPriceAtTick(tickUpper + 20_000)
+                })
+            );
+
+        (uint160 spotSqrtPriceX96, int24 spotTick,,,,,) = IUniswapV3Pool(pool).slot0();
+        assertGt(spotTick, tickUpper, "Spot tick should be above far tick");
+
+        (uint160 sqrtPriceX96,,,,,,) = initializer.exitLiquidity(pool);
+
+        assertEq(sqrtPriceX96, TickMath.getSqrtPriceAtTick(tickUpper), "Price should match far tick");
+        assertNotEq(sqrtPriceX96, spotSqrtPriceX96, "Returned price should differ from spot price");
     }
 
     function test_exitLiquidity_RevertsWhenAlreadyExited() public {
@@ -560,29 +670,29 @@ contract LockableUniswapV3InitializerTest is Test {
         ISwapRouter(UNISWAP_V3_ROUTER_MAINNET)
             .exactInputSingle(
                 ISwapRouter.ExactInputSingleParams({
-                tokenIn: 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2,
-                tokenOut: address(isToken0),
-                fee: 3000,
-                recipient: address(0x666),
-                deadline: block.timestamp,
-                amountIn: 1 ether,
-                amountOutMinimum: 0,
-                sqrtPriceLimitX96: TickMath.getSqrtPriceAtTick(DEFAULT_UPPER_TICK)
-            })
+                    tokenIn: 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2,
+                    tokenOut: address(isToken0),
+                    fee: 3000,
+                    recipient: address(0x666),
+                    deadline: block.timestamp,
+                    amountIn: 1 ether,
+                    amountOutMinimum: 0,
+                    sqrtPriceLimitX96: TickMath.getSqrtPriceAtTick(DEFAULT_UPPER_TICK)
+                })
             );
 
         ISwapRouter(UNISWAP_V3_ROUTER_MAINNET)
             .exactInputSingle(
                 ISwapRouter.ExactInputSingleParams({
-                tokenIn: 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2,
-                tokenOut: address(notIsToken0),
-                fee: 3000,
-                recipient: address(0x666),
-                deadline: block.timestamp,
-                amountIn: 1 ether,
-                amountOutMinimum: 0,
-                sqrtPriceLimitX96: TickMath.getSqrtPriceAtTick(DEFAULT_LOWER_TICK)
-            })
+                    tokenIn: 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2,
+                    tokenOut: address(notIsToken0),
+                    fee: 3000,
+                    recipient: address(0x666),
+                    deadline: block.timestamp,
+                    amountIn: 1 ether,
+                    amountOutMinimum: 0,
+                    sqrtPriceLimitX96: TickMath.getSqrtPriceAtTick(DEFAULT_LOWER_TICK)
+                })
             );
 
         uint256 isToken0Balance = isToken0.balanceOf(address(0x666));

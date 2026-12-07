@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.24;
 
-import { Config } from "forge-std/Config.sol";
-import { Script } from "forge-std/Script.sol";
+import { DeployBase } from "script/DeployBase.s.sol";
 import { AirlockMultisigTestnet } from "script/utils/AirlockMultisigTestnet.sol";
+import { ChainIds } from "script/utils/ChainIds.sol";
 import { ModuleState } from "src/Airlock.sol";
+import { ON_INITIALIZATION_FLAG, ON_SWAP_FLAG } from "src/base/BaseDopplerHookInitializer.sol";
 
-contract WhitelistoooorScript is Script, Config {
+contract WhitelistoooorScript is DeployBase {
+    function setUp() public {
+        _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+
     function run() public {
-        _loadConfig("./deployments.config.toml", true);
-
         address airlock = config.get("airlock").toAddress();
-        address airlockMultisig = config.get("airlock_multisig").toAddress();
+        AirlockMultisigTestnet airlockMultisig = AirlockMultisigTestnet(config.get("airlock_multisig").toAddress());
 
         uint256 moduleCount = _moduleCount();
         address[] memory modules = new address[](moduleCount);
@@ -32,7 +35,16 @@ contract WhitelistoooorScript is Script, Config {
         require(index == moduleCount, "Module count mismatch");
 
         vm.startBroadcast();
-        AirlockMultisigTestnet(airlockMultisig).setModuleState(payable(airlock), modules, states);
+        airlockMultisig.setModuleState(payable(airlock), modules, states);
+        airlockMultisig.setDopplerHookState(
+            payable(config.get("doppler_hook_initializer").toAddress()),
+            config.get("rehype_doppler_hook_initializer").toAddress(),
+            ON_INITIALIZATION_FLAG | ON_SWAP_FLAG
+        );
+        airlockMultisig.approveMigrator(
+            payable(config.get("streamable_fees_locker_v2").toAddress()),
+            config.get("doppler_hook_migrator").toAddress()
+        );
         vm.stopBroadcast();
     }
 

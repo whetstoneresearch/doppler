@@ -8,7 +8,7 @@ import { PoolId } from "@v4-core/types/PoolId.sol";
 import { PoolKey } from "@v4-core/types/PoolKey.sol";
 import { ImmutableState } from "@v4-periphery/base/ImmutableState.sol";
 
-import { FeesManager } from "src/base/FeesManager.sol";
+import { Collect, FeesManager } from "src/base/FeesManager.sol";
 import { MiniV4Manager } from "src/base/MiniV4Manager.sol";
 import { BeneficiaryData, MIN_PROTOCOL_OWNER_SHARES } from "src/types/BeneficiaryData.sol";
 import { DEAD_ADDRESS } from "src/types/Constants.sol";
@@ -42,6 +42,15 @@ error StreamNotFound();
 
 /// @notice Thrown when a stream already started
 error StreamAlreadyStarted();
+
+/// @notice Thrown when the caller is not the stream recipient
+error CallerNotRecipient();
+
+/// @notice Thrown when a stream is already unlocked
+error StreamAlreadyUnlocked();
+
+/// @notice Thrown when a stream's lock duration has not elapsed
+error LockNotExpired();
 
 /**
  * @notice Emitted when a position is locked
@@ -130,6 +139,35 @@ contract StreamableFeesLockerV2 is Ownable, MiniV4Manager, FeesManager {
         emit Lock(poolId, beneficiaries, recipient != DEAD_ADDRESS ? block.timestamp + lockDuration : 0);
     }
 
+    /**
+     * @notice Burns the locked positions and sends the principal to the stream recipient
+     * @param poolId Id of the associated Uniswap V4 pool
+     */
+    function unlock(PoolId poolId) external nonReentrant {
+        StreamData memory stream = streams[poolId];
+        require(stream.startDate != 0, StreamNotFound());
+        require(msg.sender == stream.recipient, CallerNotRecipient());
+        require(stream.isUnlocked == false, StreamAlreadyUnlocked());
+        require(block.timestamp >= uint256(stream.startDate) + uint256(stream.lockDuration), LockNotExpired());
+
+        streams[poolId].isUnlocked = true;
+
+        (BalanceDelta delta, BalanceDelta fees) = _burn(stream.poolKey, stream.positions);
+        BalanceDelta principal = delta - fees;
+        uint128 fees0 = uint128(fees.amount0());
+        uint128 fees1 = uint128(fees.amount1());
+        getCumulatedFees0[poolId] += fees0;
+        getCumulatedFees1[poolId] += fees1;
+
+        uint128 amount0 = uint128(principal.amount0());
+        uint128 amount1 = uint128(principal.amount1());
+        if (amount0 > 0) stream.poolKey.currency0.transfer(stream.recipient, amount0);
+        if (amount1 > 0) stream.poolKey.currency1.transfer(stream.recipient, amount1);
+
+        emit Collect(poolId, fees0, fees1);
+        emit Unlock(poolId, stream.recipient);
+    }
+
     /// @inheritdoc FeesManager
     function _collectFees(PoolId poolId) internal override returns (BalanceDelta fees) {
         StreamData memory stream = streams[poolId];
@@ -137,18 +175,6 @@ contract StreamableFeesLockerV2 is Ownable, MiniV4Manager, FeesManager {
 
         if (stream.isUnlocked == false) {
             fees = _collect(stream.poolKey, stream.positions);
-
-            // Note: For no-op governance, if recipient is DEAD_ADDRESS (0xdead), the position will be
-            // permanently locked and beneficiaries can collect fees in perpetuity
-            if (block.timestamp >= stream.startDate + stream.lockDuration && stream.recipient != DEAD_ADDRESS) {
-                streams[poolId].isUnlocked = true;
-
-                (BalanceDelta delta,) = _burn(stream.poolKey, stream.positions);
-                stream.poolKey.currency0.transfer(stream.recipient, uint128(delta.amount0()));
-                stream.poolKey.currency1.transfer(stream.recipient, uint128(delta.amount1()));
-
-                emit Unlock(poolId, stream.recipient);
-            }
         }
     }
 

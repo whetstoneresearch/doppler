@@ -68,6 +68,9 @@ uint256 constant MIN_VESTING_DURATION = 1 days;
 /// @dev Transient storage namespace for initializer schedule deduplication
 bytes32 constant HAS_SCHEDULE_TRANSIENT_SLOT = keccak256("doppler.DopplerERC20V1.hasSchedule.transient");
 
+/// @dev Transient storage slot identifying the vesting release transfer currently in progress
+bytes32 constant VESTING_RELEASE_TRANSIENT_SLOT = keccak256("doppler.DopplerERC20V1.vestingRelease.transient");
+
 /**
  * @notice Vesting schedule definition
  * @param cliff Seconds after vestingStart until tokens become claimable
@@ -152,6 +155,9 @@ contract DopplerERC20V1 is ERC20, Initializable, Ownable, ERC20Votes {
 
     /// @notice Total allocated amount per beneficiary (for cap enforcement)
     mapping(address beneficiary => uint256) public totalAllocatedOf;
+
+    /// @notice Total unreleased amount per beneficiary
+    mapping(address beneficiary => uint256) public totalUnreleasedOf;
 
     /// @notice List of schedule IDs for each beneficiary
     mapping(address beneficiary => uint256[]) internal _scheduleIdsOf;
@@ -260,6 +266,7 @@ contract DopplerERC20V1 is ERC20, Initializable, Ownable, ERC20Votes {
 
             // Update per-beneficiary allocation and check cap
             totalAllocatedOf[beneficiary] += amount;
+            totalUnreleasedOf[beneficiary] += amount;
             uint256 totalAllocated = totalAllocatedOf[beneficiary];
             require(
                 totalAllocated <= maxPreMintPerAddress,
@@ -437,6 +444,11 @@ contract DopplerERC20V1 is ERC20, Initializable, Ownable, ERC20Votes {
         }
     }
 
+    /// @notice Function wrapper for OZ Governance compatibility
+    function getPastTotalSupply(uint256 timepoint) public view returns (uint256) {
+        return getPastVotesTotalSupply(timepoint);
+    }
+
     /* ----------------------------------------------------------------------- */
     /*                                Internals                                */
     /* ----------------------------------------------------------------------- */
@@ -498,7 +510,8 @@ contract DopplerERC20V1 is ERC20, Initializable, Ownable, ERC20Votes {
         else amount = available;
 
         vestingOf[beneficiary][scheduleId].releasedAmount += amount;
-        _transfer(address(this), beneficiary, amount);
+        totalUnreleasedOf[beneficiary] -= amount;
+        _transferVestedTokens(beneficiary, amount);
         emit TokensReleased(beneficiary, scheduleId, amount);
     }
 
@@ -543,9 +556,21 @@ contract DopplerERC20V1 is ERC20, Initializable, Ownable, ERC20Votes {
                 if (total == 0) break;
             }
         }
+        totalUnreleasedOf[beneficiary] -= amount;
 
         // Single transfer
+        _transferVestedTokens(beneficiary, amount);
+    }
+
+    /**
+     * @dev Transfers released tokens without moving votes because the beneficiary's
+     *      voting units already include their unreleased allocation
+     */
+    function _transferVestedTokens(address beneficiary, uint256 amount) internal {
+        bytes32 context = keccak256(abi.encode(beneficiary, amount));
+        LibTransient.set(LibTransient.tBytes32(VESTING_RELEASE_TRANSIENT_SLOT), context);
         _transfer(address(this), beneficiary, amount);
+        LibTransient.clear(LibTransient.tBytes32(VESTING_RELEASE_TRANSIENT_SLOT));
     }
 
     /* ----------------------------------------------------------------------- */
@@ -564,7 +589,7 @@ contract DopplerERC20V1 is ERC20, Initializable, Ownable, ERC20Votes {
 
     /// @inheritdoc ERC20
     function _beforeTokenTransfer(address from, address to, uint256 value) internal override {
-        if (to == pool && isPoolLocked) revert PoolLocked();
+        if (to == pool && isPoolLocked && pool != address(0)) revert PoolLocked();
         if (isBalanceLimitActive) {
             // Exclude self transfers, burns, and vesting mints prior to checking exclusions
             if (from != to && to != address(0) && to != address(this)) {
@@ -588,15 +613,32 @@ contract DopplerERC20V1 is ERC20, Initializable, Ownable, ERC20Votes {
     }
 
     /// @inheritdoc ERC20Votes
+    function clock() public view override returns (uint48) {
+        return uint48(block.timestamp);
+    }
+
+    /// @inheritdoc ERC20Votes
+    function CLOCK_MODE() public pure override returns (string memory) {
+        return "mode=timestamp";
+    }
+
+    /// @inheritdoc ERC20Votes
     function _afterTokenTransfer(address from, address to, uint256 amount) internal override(ERC20Votes, ERC20) {
         super._afterTokenTransfer(from, to, amount);
     }
 
-    /// @inheritdoc Ownable
-    function _setOwner(address newOwner) internal override {
-        // Exclude new owners from balance limit to prevent inflation mints from reverting
-        // This is only relevant if the balance limit is still enabled during/after migration
-        if (balanceLimitEnd > block.timestamp) isExcludedFromBalanceLimit[newOwner] = true;
-        super._setOwner(newOwner);
+    /// @inheritdoc ERC20Votes
+    function _transferVotingUnits(address from, address to, uint256 amount) internal override {
+        if (
+            from == address(this)
+                && LibTransient.get(LibTransient.tBytes32(VESTING_RELEASE_TRANSIENT_SLOT))
+                    == keccak256(abi.encode(to, amount))
+        ) return;
+        super._transferVotingUnits(from, to, amount);
+    }
+
+    /// @inheritdoc ERC20Votes
+    function _getVotingUnits(address delegator) internal view override returns (uint256) {
+        return balanceOf(delegator) + totalUnreleasedOf[delegator];
     }
 }

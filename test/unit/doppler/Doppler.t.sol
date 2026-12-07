@@ -1,9 +1,44 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.24;
 
+import { TestERC20 } from "@v4-core/test/TestERC20.sol";
 import { BaseTest } from "test/shared/BaseTest.sol";
 
 contract DopplerTest is BaseTest {
+    function test_RebalanceRespectsNumTokensToSell() public {
+        uint256 remainingToSell = 1 ether;
+        hook.setTotalTokensSold(hook.numTokensToSell() - remainingToSell);
+        TestERC20(asset).transfer(address(hook), 1 ether);
+
+        vm.warp(hook.startingTime() + hook.epochLength());
+        buyExactIn(1 ether);
+
+        assertLe(hook.getTotalTokensSold(), hook.numTokensToSell());
+    }
+
+    function test_RebalanceAfterSaleCompletes() public {
+        hook.setTotalTokensSold(hook.numTokensToSell());
+        TestERC20(asset).transfer(address(hook), 1 ether);
+
+        vm.warp(hook.startingTime() + hook.epochLength());
+        buyExactIn(1 ether);
+
+        assertEq(hook.getTotalTokensSold(), hook.numTokensToSell());
+    }
+
+    function test_MigrateTransfersRemainingAssetBalance() public {
+        uint256 extraAmount = 37 ether;
+        address recipient = makeAddr("migrationRecipient");
+        TestERC20(asset).transfer(address(hook), extraAmount);
+        hook.setEarlyExit();
+
+        vm.prank(hook.initializer());
+        hook.migrate(recipient);
+
+        assertApproxEqAbs(TestERC20(asset).balanceOf(recipient), hook.numTokensToSell() + extraAmount, 100);
+        assertEq(TestERC20(asset).balanceOf(address(hook)), 0);
+    }
+
     // =========================================================================
     //                  _getMaxTickDeltaPerEpoch Unit Tests
     // =========================================================================
@@ -176,5 +211,26 @@ contract DopplerTest is BaseTest {
         } else {
             assertGe(alignedTick, tick);
         }
+    }
+}
+
+contract DopplerToken0Test is BaseTest {
+    function setUp() public override {
+        vm.setEnv("IS_TOKEN_0", "true");
+        vm.setEnv("USING_ETH", "false");
+        super.setUp();
+        vm.setEnv("IS_TOKEN_0", "false");
+        vm.setEnv("USING_ETH", "true");
+    }
+
+    function test_RebalanceRespectsNumTokensToSell() public {
+        uint256 remainingToSell = 1 ether;
+        hook.setTotalTokensSold(hook.numTokensToSell() - remainingToSell);
+        TestERC20(asset).transfer(address(hook), 1 ether);
+
+        vm.warp(hook.startingTime() + hook.epochLength());
+        buyExactIn(1 ether);
+
+        assertLe(hook.getTotalTokensSold(), hook.numTokensToSell());
     }
 }

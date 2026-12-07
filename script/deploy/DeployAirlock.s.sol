@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { Airlock } from "src/Airlock.sol";
 
@@ -16,7 +17,7 @@ abstract contract DeployAirlock is DeployBase {
     }
 
     function _deployAirlock(DeployContext memory context, address multisig) internal returns (address airlock) {
-        bytes memory initCode = abi.encodePacked(type(Airlock).creationCode, abi.encode(multisig));
+        bytes memory initCode = abi.encodePacked(vm.getCode("src/Airlock.sol:Airlock"), abi.encode(multisig));
 
         bool alreadyDeployed;
         (airlock, alreadyDeployed) = _deployOrUseExistingVersionedCreate3(
@@ -67,6 +68,12 @@ contract DeployAirlockScriptEthereum is DeployAirlockScript {
     }
 }
 
+contract DeployAirlockScriptBsc is DeployAirlockScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployAirlockScriptMonad is DeployAirlockScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -76,6 +83,12 @@ contract DeployAirlockScriptMonad is DeployAirlockScript {
 contract DeployAirlockScriptRobinhood is DeployAirlockScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployAirlockScriptArc is DeployAirlockScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -94,5 +107,11 @@ contract DeployAirlockScriptArbitrum is DeployAirlockScript {
 contract DeployAirlockScriptBaseSepolia is DeployAirlockScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployAirlockScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/deploy/DeployAirlock.s.sol:DeployAirlockScript");
     }
 }

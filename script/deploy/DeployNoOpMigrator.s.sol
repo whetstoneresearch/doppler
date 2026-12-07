@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { NoOpMigrator } from "src/migrators/NoOpMigrator.sol";
 
@@ -16,7 +17,9 @@ abstract contract DeployNoOpMigrator is DeployBase {
         DeployContext memory context,
         address airlock
     ) internal returns (address noOpMigrator) {
-        bytes memory initCode = abi.encodePacked(type(NoOpMigrator).creationCode, abi.encode(airlock));
+        bytes memory initCode = abi.encodePacked(
+            vm.getCode("src/migrators/NoOpMigrator.sol:NoOpMigrator"), abi.encode(airlock)
+        );
 
         bool alreadyDeployed;
         (noOpMigrator, alreadyDeployed) = _deployOrUseExistingVersionedCreate3(
@@ -58,6 +61,12 @@ contract DeployNoOpMigratorScriptEthereum is DeployNoOpMigratorScript {
     }
 }
 
+contract DeployNoOpMigratorScriptBsc is DeployNoOpMigratorScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployNoOpMigratorScriptMonad is DeployNoOpMigratorScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -67,6 +76,12 @@ contract DeployNoOpMigratorScriptMonad is DeployNoOpMigratorScript {
 contract DeployNoOpMigratorScriptRobinhood is DeployNoOpMigratorScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployNoOpMigratorScriptArc is DeployNoOpMigratorScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -85,5 +100,11 @@ contract DeployNoOpMigratorScriptArbitrum is DeployNoOpMigratorScript {
 contract DeployNoOpMigratorScriptBaseSepolia is DeployNoOpMigratorScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployNoOpMigratorScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/deploy/DeployNoOpMigrator.s.sol:DeployNoOpMigratorScript");
     }
 }

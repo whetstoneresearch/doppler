@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { console } from "forge-std/console.sol";
 import { DeployBase } from "script/DeployBase.s.sol";
+import { AllMainnetsScript } from "script/utils/AllMainnetsScript.sol";
 import { ChainIds } from "script/utils/ChainIds.sol";
 import { DopplerERC20V1Factory } from "src/tokens/DopplerERC20V1Factory.sol";
 
@@ -19,7 +20,9 @@ abstract contract DeployDopplerERC20V1Factory is DeployBase {
         DeployContext memory context,
         address airlock
     ) internal returns (address dopplerERC20V1Factory) {
-        bytes memory initCode = abi.encodePacked(type(DopplerERC20V1Factory).creationCode, abi.encode(airlock));
+        bytes memory initCode = abi.encodePacked(
+            vm.getCode("src/tokens/DopplerERC20V1Factory.sol:DopplerERC20V1Factory"), abi.encode(airlock)
+        );
 
         bool alreadyDeployed;
         (dopplerERC20V1Factory, alreadyDeployed) = _deployOrUseExistingVersionedCreate3(
@@ -77,6 +80,12 @@ contract DeployDopplerERC20V1FactoryScriptEthereum is DeployDopplerERC20V1Factor
     }
 }
 
+contract DeployDopplerERC20V1FactoryScriptBsc is DeployDopplerERC20V1FactoryScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.BSC_MAINNET, false);
+    }
+}
+
 contract DeployDopplerERC20V1FactoryScriptMonad is DeployDopplerERC20V1FactoryScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.MONAD_MAINNET, false);
@@ -86,6 +95,12 @@ contract DeployDopplerERC20V1FactoryScriptMonad is DeployDopplerERC20V1FactorySc
 contract DeployDopplerERC20V1FactoryScriptRobinhood is DeployDopplerERC20V1FactoryScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.ROBINHOOD_MAINNET, false);
+    }
+}
+
+contract DeployDopplerERC20V1FactoryScriptArc is DeployDopplerERC20V1FactoryScript {
+    function setUp() public override {
+        _loadConfigAndSelectFork(ChainIds.ARC_MAINNET, false);
     }
 }
 
@@ -104,5 +119,11 @@ contract DeployDopplerERC20V1FactoryScriptArbitrum is DeployDopplerERC20V1Factor
 contract DeployDopplerERC20V1FactoryScriptBaseSepolia is DeployDopplerERC20V1FactoryScript {
     function setUp() public override {
         _loadConfigAndSelectFork(ChainIds.BASE_SEPOLIA, true);
+    }
+}
+
+contract DeployDopplerERC20V1FactoryScriptAllMainnets is AllMainnetsScript {
+    function run() public {
+        _runAllMainnets("script/deploy/DeployDopplerERC20V1Factory.s.sol:DeployDopplerERC20V1FactoryScript");
     }
 }

@@ -5,6 +5,7 @@ import { IHooks } from "@v4-core/interfaces/IHooks.sol";
 import { IPoolManager } from "@v4-core/interfaces/IPoolManager.sol";
 import { Hooks } from "@v4-core/libraries/Hooks.sol";
 import { LPFeeLibrary } from "@v4-core/libraries/LPFeeLibrary.sol";
+import { SqrtPriceMath } from "@v4-core/libraries/SqrtPriceMath.sol";
 import { TickMath } from "@v4-core/libraries/TickMath.sol";
 import { BalanceDelta } from "@v4-core/types/BalanceDelta.sol";
 import { BeforeSwapDelta, BeforeSwapDeltaLibrary } from "@v4-core/types/BeforeSwapDelta.sol";
@@ -13,7 +14,6 @@ import { PoolId } from "@v4-core/types/PoolId.sol";
 import { PoolKey } from "@v4-core/types/PoolKey.sol";
 import { ImmutableState } from "@v4-periphery/base/ImmutableState.sol";
 import { LiquidityAmounts } from "@v4-periphery/libraries/LiquidityAmounts.sol";
-import { TopUpDistributor } from "src/TopUpDistributor.sol";
 import {
     ON_AFTER_SWAP_FLAG,
     ON_BEFORE_SWAP_FLAG,
@@ -68,12 +68,42 @@ error LPFeeTooHigh(uint24 maxFee, uint256 fee);
 /// @notice Thrown when the caller is not the migrator itself
 error OnlySelf();
 
+/// @notice Thrown when the caller is not the recipient of a migration refund
+error CallerNotRefundRecipient();
+
+/// @notice Thrown when a migration has no refund to claim
+error NoMigrationRefund();
+
+/// @notice Thrown when a migration refund destination is the zero address
+error InvalidRefundDestination();
+
 /**
  * @notice Emitted when an asset is migrated
  * @param asset Address of the asset token
  * @param poolKey Pool receiving the migrated liquidity
  */
 event Migrate(address indexed asset, PoolKey poolKey);
+
+/**
+ * @notice Emitted when unused migration balances are credited to a recipient
+ * @param poolId Id of the migrated Uniswap V4 pool
+ * @param recipient Address authorized to claim the refund
+ * @param amount0 Amount of currency0 credited
+ * @param amount1 Amount of currency1 credited
+ */
+event MigrationRefundRecorded(PoolId indexed poolId, address indexed recipient, uint256 amount0, uint256 amount1);
+
+/**
+ * @notice Emitted when unused migration balances are claimed
+ * @param poolId Id of the migrated Uniswap V4 pool
+ * @param recipient Address authorized to claim the refund
+ * @param to Address receiving the refund
+ * @param amount0 Amount of currency0 claimed
+ * @param amount1 Amount of currency1 claimed
+ */
+event MigrationRefundClaimed(
+    PoolId indexed poolId, address indexed recipient, address indexed to, uint256 amount0, uint256 amount1
+);
 
 /**
  * @notice Emitted when the state of a Doppler Hook is set
@@ -153,6 +183,22 @@ struct Pair {
     address token1;
 }
 
+/**
+ * @notice Unused balances from a completed migration
+ * @param recipient Address authorized to claim the refund
+ * @param currency0 First currency of the migrated pool
+ * @param currency1 Second currency of the migrated pool
+ * @param amount0 Claimable amount of currency0
+ * @param amount1 Claimable amount of currency1
+ */
+struct MigrationRefund {
+    address recipient;
+    Currency currency0;
+    Currency currency1;
+    uint256 amount0;
+    uint256 amount1;
+}
+
 /// @dev Maximum LP fee allowed for dynamic fee updates (15%)
 uint24 constant MAX_LP_FEE = 150_000;
 
@@ -181,6 +227,12 @@ contract DopplerHookMigrator is ILiquidityMigrator, ImmutableAirlock, BaseHook, 
     /// @notice Returns the delegated authority for a user
     mapping(address user => address authority) public getAuthority;
 
+    /// @notice Unused migration balances claimable for a pool
+    mapping(PoolId poolId => MigrationRefund refund) public getMigrationRefund;
+
+    /// @notice Total refund liabilities held by the migrator for each currency
+    mapping(Currency currency => uint256 amount) public getTotalClaimableMigrationRefund;
+
     /// @notice Fallback function to receive ETH
     receive() external payable { }
 
@@ -188,14 +240,12 @@ contract DopplerHookMigrator is ILiquidityMigrator, ImmutableAirlock, BaseHook, 
      * @param airlock_ Address of the Airlock contract
      * @param poolManager_ Address of Uniswap V4 PoolManager contract
      * @param locker_ Address of the StreamableFeesLockerV2 contract (must be approved)
-     * @param topUpDistributor Address of the TopUpDistributor contract
      */
     constructor(
         address airlock_,
         IPoolManager poolManager_,
-        StreamableFeesLockerV2 locker_,
-        TopUpDistributor topUpDistributor
-    ) ImmutableAirlock(airlock_) ImmutableState(poolManager_) ProceedsSplitter(topUpDistributor) {
+        StreamableFeesLockerV2 locker_
+    ) ImmutableAirlock(airlock_) ImmutableState(poolManager_) {
         locker = locker_;
     }
 
@@ -297,9 +347,8 @@ contract DopplerHookMigrator is ILiquidityMigrator, ImmutableAirlock, BaseHook, 
         if (data.dopplerHook != address(0) && flags & ON_INITIALIZATION_FLAG != 0) {
             IDopplerHookMigrator(data.dopplerHook).onInitialization(asset, data.poolKey, data.onInitializationCalldata);
         }
-
-        uint256 balance0 = data.poolKey.currency0.balanceOfSelf();
-        uint256 balance1 = data.poolKey.currency1.balanceOfSelf();
+        uint256 balance0 = _availableMigrationBalance(data.poolKey.currency0);
+        uint256 balance1 = _availableMigrationBalance(data.poolKey.currency1);
 
         if (splitConfigurationOf[token0][token1].recipient != address(0)) {
             (balance0, balance1) = _distributeSplit(token0, token1, balance0, balance1);
@@ -313,63 +362,104 @@ contract DopplerHookMigrator is ILiquidityMigrator, ImmutableAirlock, BaseHook, 
 
         if (currentTick < lowerTick || currentTick > upperTick) revert TickOutOfRange();
 
-        // We're adding liquidity to two single-sided positions instead of a full range position, this is to ensure
-        // we're using as much tokens as possible and will result in more liquidity being added to the pool. Note that
-        // we decremented the balances by `1` (if possible) to avoid rounding issues during liquidity computation
-        uint128 belowPriceLiquidity = LiquidityAmounts.getLiquidityForAmounts(
-            sqrtPriceX96,
-            TickMath.getSqrtPriceAtTick(lowerTick),
-            TickMath.getSqrtPriceAtTick(currentTick - tickSpacing),
-            0,
-            balance1 == 0 ? 0 : uint128(balance1) - 1
-        );
-
-        uint128 abovePriceLiquidity = LiquidityAmounts.getLiquidityForAmounts(
-            sqrtPriceX96,
-            TickMath.getSqrtPriceAtTick(currentTick + tickSpacing),
-            TickMath.getSqrtPriceAtTick(upperTick),
-            balance0 == 0 ? 0 : uint128(balance0) - 1,
-            0
-        );
-
-        uint128 liquidity = belowPriceLiquidity + abovePriceLiquidity;
-        require(liquidity != 0, ZeroLiquidity());
-
+        // Add liquidity to each valid single-sided range independently and credit any unused balance as a refund.
         Position[] memory positions = new Position[](2);
         uint256 positionCount;
+        uint256 amount0ToLock;
+        uint256 amount1ToLock;
 
-        if (belowPriceLiquidity > 0) {
-            positions[positionCount++] = Position({
-                tickLower: lowerTick,
-                tickUpper: currentTick - tickSpacing,
-                liquidity: belowPriceLiquidity,
-                salt: bytes32(0)
-            });
+        int24 belowUpperTick = currentTick - tickSpacing;
+        if (lowerTick < belowUpperTick) {
+            uint160 belowSqrtPriceAX96 = TickMath.getSqrtPriceAtTick(lowerTick);
+            uint160 belowSqrtPriceBX96 = TickMath.getSqrtPriceAtTick(belowUpperTick);
+            uint128 belowPriceLiquidity = LiquidityAmounts.getLiquidityForAmounts(
+                sqrtPriceX96, belowSqrtPriceAX96, belowSqrtPriceBX96, 0, balance1 == 0 ? 0 : uint128(balance1) - 1
+            );
+
+            if (belowPriceLiquidity > 0) {
+                positions[positionCount++] = Position({
+                    tickLower: lowerTick, tickUpper: belowUpperTick, liquidity: belowPriceLiquidity, salt: bytes32(0)
+                });
+                amount1ToLock =
+                    SqrtPriceMath.getAmount1Delta(belowSqrtPriceAX96, belowSqrtPriceBX96, belowPriceLiquidity, true);
+            }
         }
 
-        if (abovePriceLiquidity > 0) {
-            positions[positionCount++] = Position({
-                tickLower: currentTick + tickSpacing,
-                tickUpper: upperTick,
-                liquidity: abovePriceLiquidity,
-                salt: bytes32(0)
-            });
+        int24 aboveLowerTick = currentTick + tickSpacing;
+        if (aboveLowerTick < upperTick) {
+            uint160 aboveSqrtPriceAX96 = TickMath.getSqrtPriceAtTick(aboveLowerTick);
+            uint160 aboveSqrtPriceBX96 = TickMath.getSqrtPriceAtTick(upperTick);
+            uint128 abovePriceLiquidity = LiquidityAmounts.getLiquidityForAmounts(
+                sqrtPriceX96, aboveSqrtPriceAX96, aboveSqrtPriceBX96, balance0 == 0 ? 0 : uint128(balance0) - 1, 0
+            );
+
+            if (abovePriceLiquidity > 0) {
+                positions[positionCount++] = Position({
+                    tickLower: aboveLowerTick, tickUpper: upperTick, liquidity: abovePriceLiquidity, salt: bytes32(0)
+                });
+                amount0ToLock =
+                    SqrtPriceMath.getAmount0Delta(aboveSqrtPriceAX96, aboveSqrtPriceBX96, abovePriceLiquidity, true);
+            }
         }
 
-        // We shrink the positions array to the actual number of positions
+        if (positionCount == 0) revert ZeroLiquidity();
+
+        // Shrink the positions array to the actual number of positions.
         assembly {
             mstore(positions, positionCount)
         }
 
-        data.poolKey.currency0.transfer(address(locker), balance0);
-        data.poolKey.currency1.transfer(address(locker), balance1);
+        if (amount0ToLock > 0) data.poolKey.currency0.transfer(address(locker), amount0ToLock);
+        if (amount1ToLock > 0) data.poolKey.currency1.transfer(address(locker), amount1ToLock);
 
         locker.lock(data.poolKey, data.lockDuration, recipient, data.beneficiaries, positions);
+
+        uint256 refund0 = balance0 - amount0ToLock;
+        uint256 refund1 = balance1 - amount1ToLock;
+        if (refund0 > 0 || refund1 > 0) {
+            PoolId poolId = data.poolKey.toId();
+            getMigrationRefund[poolId] = MigrationRefund({
+                recipient: recipient,
+                currency0: data.poolKey.currency0,
+                currency1: data.poolKey.currency1,
+                amount0: refund0,
+                amount1: refund1
+            });
+            getTotalClaimableMigrationRefund[data.poolKey.currency0] += refund0;
+            getTotalClaimableMigrationRefund[data.poolKey.currency1] += refund1;
+            emit MigrationRefundRecorded(poolId, recipient, refund0, refund1);
+        }
 
         emit Migrate(isToken0 ? token0 : token1, data.poolKey);
 
         // Not true per se but this value is not used in the Airlock so we'll return 0 to avoid extra computation
         return 0;
+    }
+
+    /**
+     * @notice Claims unused balances from a completed migration
+     * @param poolId Id of the migrated Uniswap V4 pool
+     * @param to Address receiving both refunded currencies
+     */
+    function claimMigrationRefund(PoolId poolId, address to) external {
+        if (to == address(0)) revert InvalidRefundDestination();
+
+        MigrationRefund memory refund = getMigrationRefund[poolId];
+        if (refund.amount0 == 0 && refund.amount1 == 0) revert NoMigrationRefund();
+        if (msg.sender != refund.recipient) revert CallerNotRefundRecipient();
+
+        delete getMigrationRefund[poolId];
+        getTotalClaimableMigrationRefund[refund.currency0] -= refund.amount0;
+        getTotalClaimableMigrationRefund[refund.currency1] -= refund.amount1;
+
+        if (refund.amount0 > 0) refund.currency0.transfer(to, refund.amount0);
+        if (refund.amount1 > 0) refund.currency1.transfer(to, refund.amount1);
+
+        emit MigrationRefundClaimed(poolId, msg.sender, to, refund.amount0, refund.amount1);
+    }
+
+    function _availableMigrationBalance(Currency currency) internal view returns (uint256) {
+        return currency.balanceOfSelf() - getTotalClaimableMigrationRefund[currency];
     }
 
     /**

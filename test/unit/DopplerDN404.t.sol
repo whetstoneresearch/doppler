@@ -125,6 +125,54 @@ contract DopplerDN404Test is Test {
         assertEq(token.balanceOf(pool), 1);
     }
 
+    function test_mirrorTransferFrom_RevertsWhenPoolLocked() public {
+        address pool = address(0xdeadbeef);
+        address alice = address(0xa11ce);
+        token.transfer(alice, UNIT);
+        uint256 id = mirror.tokenOfOwnerByIndex(alice, 0);
+
+        token.lockPool(pool);
+
+        vm.prank(alice);
+        vm.expectRevert(PoolLocked.selector);
+        mirror.transferFrom(alice, pool, id);
+
+        assertEq(token.balanceOf(pool), 0);
+        assertEq(mirror.ownerOf(id), alice);
+    }
+
+    function test_mirrorTransferFrom_AllowsToPoolWhenUnlocked() public {
+        address pool = address(0xdeadbeef);
+        address alice = address(0xa11ce);
+        token.transfer(alice, UNIT);
+        uint256 id = mirror.tokenOfOwnerByIndex(alice, 0);
+
+        token.lockPool(pool);
+        token.unlockPool();
+
+        vm.prank(alice);
+        mirror.transferFrom(alice, pool, id);
+
+        assertEq(token.balanceOf(pool), UNIT);
+        assertEq(mirror.ownerOf(id), pool);
+    }
+
+    function test_mirrorTransferFrom_AllowsNonPoolWhileLocked() public {
+        address pool = address(0xdeadbeef);
+        address alice = address(0xa11ce);
+        address bob = address(0xb0b);
+        token.transfer(alice, UNIT);
+        uint256 id = mirror.tokenOfOwnerByIndex(alice, 0);
+
+        token.lockPool(pool);
+
+        vm.prank(alice);
+        mirror.transferFrom(alice, bob, id);
+
+        assertEq(token.balanceOf(bob), UNIT);
+        assertEq(mirror.ownerOf(id), bob);
+    }
+
     function test_mirror_MetadataMatchesBase() public {
         assertEq(mirror.name(), NAME);
         assertEq(mirror.symbol(), SYMBOL);
@@ -260,6 +308,81 @@ contract DopplerDN404Test is Test {
         // Bob now has tokenId 1 at index 0; Alice keeps tokenId 2.
         assertEq(mirror.tokenOfOwnerByIndex(bob, 0), 1);
         assertEq(mirror.tokenOfOwnerByIndex(alice, 0), 2);
+    }
+
+    function test_selfTransferFrozenNFT_WhenAllFrozen_UnfreezesFirstId() public {
+        _assertSelfTransferUnfreezesSelectedId(5, 5, 0);
+    }
+
+    function test_selfTransferFrozenNFT_WhenAllFrozen_UnfreezesMiddleId() public {
+        _assertSelfTransferUnfreezesSelectedId(5, 5, 2);
+    }
+
+    function test_selfTransferFrozenNFT_WhenAllFrozen_UnfreezesLastId() public {
+        _assertSelfTransferUnfreezesSelectedId(5, 5, 4);
+    }
+
+    function test_selfTransferFrozenNFT_WhenPartiallyFrozen_UnfreezesFirstId() public {
+        _assertSelfTransferUnfreezesSelectedId(6, 4, 0);
+    }
+
+    function test_selfTransferFrozenNFT_WhenPartiallyFrozen_UnfreezesMiddleId() public {
+        _assertSelfTransferUnfreezesSelectedId(6, 4, 2);
+    }
+
+    function test_selfTransferFrozenNFT_WhenPartiallyFrozen_UnfreezesLastId() public {
+        _assertSelfTransferUnfreezesSelectedId(6, 4, 3);
+    }
+
+    function _assertSelfTransferUnfreezesSelectedId(
+        uint256 ownedCount,
+        uint256 frozenCount,
+        uint256 targetFrozenIndex
+    ) internal {
+        address alice = address(0xa11ce);
+        address bob = address(0xb0b);
+        token.transfer(alice, ownedCount * UNIT);
+
+        uint256[] memory indexes = new uint256[](frozenCount);
+        uint256[] memory frozenIds = new uint256[](frozenCount);
+        for (uint256 i; i < frozenCount; ++i) {
+            indexes[i] = i;
+            frozenIds[i] = token.tokenOfOwnerByIndex(alice, i);
+        }
+
+        vm.prank(alice);
+        token.freezeTokenIDsByIndex(indexes);
+
+        uint256 targetId = frozenIds[targetFrozenIndex];
+        vm.prank(alice);
+        mirror.transferFrom(alice, alice, targetId);
+
+        uint256 remainingFrozenCount = frozenCount - 1;
+        assertEq(token.frozenBalances(alice), remainingFrozenCount * UNIT);
+        assertEq(mirror.ownerOf(targetId), alice);
+        assertEq(token.tokenOfOwnerByIndex(alice, ownedCount - 1), targetId);
+
+        for (uint256 i; i < frozenCount; ++i) {
+            if (i == targetFrozenIndex) continue;
+
+            bool remainsFrozen;
+            for (uint256 j; j < remainingFrozenCount; ++j) {
+                if (token.tokenOfOwnerByIndex(alice, j) == frozenIds[i]) {
+                    remainsFrozen = true;
+                    break;
+                }
+            }
+            assertTrue(remainsFrozen);
+        }
+
+        vm.prank(alice);
+        token.transfer(bob, UNIT);
+
+        assertEq(token.frozenBalances(alice), remainingFrozenCount * UNIT);
+        assertEq(mirror.ownerOf(targetId), bob);
+        for (uint256 i; i < frozenCount; ++i) {
+            if (i != targetFrozenIndex) assertEq(mirror.ownerOf(frozenIds[i]), alice);
+        }
     }
 
     function test_directTransferNonFrozenNFT_DoesNotAffectFrozenBalance() public {

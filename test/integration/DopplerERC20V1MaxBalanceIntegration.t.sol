@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.13;
 
+import { WETH } from "@solmate/tokens/WETH.sol";
 import { IUniswapV3Factory } from "@v3-core/interfaces/IUniswapV3Factory.sol";
 import { IUniswapV3Pool } from "@v3-core/interfaces/IUniswapV3Pool.sol";
 import { ISwapRouter } from "@v3-periphery/interfaces/ISwapRouter.sol";
@@ -13,9 +14,8 @@ import { PoolSwapTest } from "@v4-core/test/PoolSwapTest.sol";
 import { Currency } from "@v4-core/types/Currency.sol";
 import { PoolKey } from "@v4-core/types/PoolKey.sol";
 import { LibClone } from "solady/utils/LibClone.sol";
-import { WETH } from "solmate/src/tokens/WETH.sol";
 import { Airlock, CreateParams, ModuleState } from "src/Airlock.sol";
-import { TopUpDistributor } from "src/TopUpDistributor.sol";
+
 import { GovernanceFactory } from "src/governance/GovernanceFactory.sol";
 import { Doppler } from "src/initializers/Doppler.sol";
 import { DopplerHookInitializer, InitData, PoolStatus } from "src/initializers/DopplerHookInitializer.sol";
@@ -81,7 +81,6 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
     LockableUniswapV3Initializer public lockableV3Initializer;
     StreamableFeesLockerV2 public hookMigratorLocker;
     DopplerHookMigrator public hookMigrator;
-    TopUpDistributor public splitTopUpDistributor;
     address public splitWeth;
     address public splitV2Factory;
     UniswapV2MigratorSplit public v2Migrator;
@@ -99,7 +98,6 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
         lockableV3Initializer =
             new LockableUniswapV3Initializer(address(airlock), IUniswapV3Factory(UNISWAP_V3_FACTORY_MAINNET));
 
-        TopUpDistributor topUpDistributor = new TopUpDistributor(address(airlock));
         hookMigratorLocker = new StreamableFeesLockerV2(IPoolManager(address(manager)), AIRLOCK_OWNER);
         hookMigrator = DopplerHookMigrator(
             payable(address(
@@ -111,16 +109,13 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
         );
         deployCodeTo(
             "DopplerHookMigrator",
-            abi.encode(address(airlock), address(manager), hookMigratorLocker, topUpDistributor),
+            abi.encode(address(airlock), address(manager), hookMigratorLocker),
             address(hookMigrator)
         );
 
-        splitTopUpDistributor = new TopUpDistributor(address(airlock));
         splitWeth = deployWeth();
         (splitV2Factory,) = deployUniswapV2(vm, splitWeth);
-        v2Migrator = new UniswapV2MigratorSplit(
-            address(airlock), IUniswapV2Factory(splitV2Factory), splitTopUpDistributor, splitWeth
-        );
+        v2Migrator = new UniswapV2MigratorSplit(address(airlock), IUniswapV2Factory(splitV2Factory), splitWeth);
         address[] memory modules = new address[](7);
         modules[0] = address(tokenFactory);
         modules[1] = address(uniswapV4Initializer);
@@ -142,20 +137,20 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
         vm.startPrank(AIRLOCK_OWNER);
         airlock.setModuleState(modules, states);
         hookMigratorLocker.approveMigrator(address(hookMigrator));
-        topUpDistributor.setPullUp(address(hookMigrator), true);
-        splitTopUpDistributor.setPullUp(address(v2Migrator), true);
         vm.stopPrank();
     }
 
     function test_uniswapV4Initializer_V1ActiveMaxBalance_MigratesWithRequiredExclusions() public {
         bytes memory poolInitializerData = _uniswapV4InitializerData();
         (bytes32 salt, address dopplerHook, address predictedAsset) = _mineV4DopplerERC20V1(poolInitializerData);
+        address predictedTimelock = _predictTimelock();
 
-        address[] memory excludedFromBalanceLimit = new address[](4);
+        address[] memory excludedFromBalanceLimit = new address[](5);
         excludedFromBalanceLimit[0] = dopplerHook;
         excludedFromBalanceLimit[1] = address(hookMigrator);
         excludedFromBalanceLimit[2] = address(hookMigratorLocker);
         excludedFromBalanceLimit[3] = address(manager);
+        excludedFromBalanceLimit[4] = predictedTimelock;
 
         (address asset, address pool,, address timelock,) = airlock.create(
             CreateParams({
@@ -178,6 +173,7 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
         DopplerERC20V1 token = DopplerERC20V1(asset);
         assertEq(asset, predictedAsset, "asset prediction mismatch");
         assertEq(pool, dopplerHook, "doppler hook prediction mismatch");
+        assertEq(timelock, predictedTimelock, "timelock prediction mismatch");
         _assertActiveLimit(token);
         assertTrue(token.isExcludedFromBalanceLimit(dopplerHook), "Doppler hook should be excluded");
         assertTrue(token.isExcludedFromBalanceLimit(address(hookMigrator)), "hook migrator should be excluded");
@@ -195,7 +191,7 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
         _swapOnMigrationPoolFor(asset, address(0));
         _assertActiveLimit(token);
         assertEq(token.owner(), timelock, "owner should transfer to timelock");
-        assertTrue(token.isExcludedFromBalanceLimit(timelock), "timelock should be auto-excluded on ownership transfer");
+        assertTrue(token.isExcludedFromBalanceLimit(timelock), "timelock should be explicitly excluded");
     }
 
     function test_uniswapV4Initializer_V1ActiveMaxBalance_RevertsWithoutDynamicHookExclusion() public {
@@ -278,11 +274,13 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
         bytes memory poolInitializerData = _uniswapV4InitializerData();
         (bytes32 salt, address dopplerHook, address predictedAsset) = _mineV4DopplerERC20V1(poolInitializerData);
         address v2Pair = _createV2Pair(predictedAsset, splitWeth);
+        address predictedTimelock = _predictTimelock();
 
-        address[] memory excludedFromBalanceLimit = new address[](3);
+        address[] memory excludedFromBalanceLimit = new address[](4);
         excludedFromBalanceLimit[0] = dopplerHook;
         excludedFromBalanceLimit[1] = address(manager);
         excludedFromBalanceLimit[2] = address(v2Migrator);
+        excludedFromBalanceLimit[3] = predictedTimelock;
 
         (address asset, address pool,, address timelock, address migrationPool) = _create(
             salt, excludedFromBalanceLimit, uniswapV4Initializer, poolInitializerData, v2Migrator, _v2MigratorData()
@@ -292,6 +290,7 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
         assertEq(asset, predictedAsset, "asset prediction mismatch");
         assertEq(pool, dopplerHook, "doppler hook prediction mismatch");
         assertEq(migrationPool, v2Pair, "migration pair mismatch");
+        assertEq(timelock, predictedTimelock, "timelock prediction mismatch");
         _assertActiveLimit(token);
         _assertExcluded(token, excludedFromBalanceLimit);
         assertTrue(token.isExcludedFromBalanceLimit(v2Pair), "migration pair should be auto-excluded by lockPool");
@@ -304,7 +303,7 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
 
         _assertActiveLimit(token);
         assertEq(token.owner(), timelock, "owner should transfer to timelock");
-        assertTrue(token.isExcludedFromBalanceLimit(timelock), "timelock should be auto-excluded on ownership transfer");
+        assertTrue(token.isExcludedFromBalanceLimit(timelock), "timelock should be explicitly excluded");
         assertGt(DopplerERC20V1(asset).balanceOf(v2Pair), 0, "pair should receive migrated asset");
     }
 
@@ -368,12 +367,14 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
         bytes32 salt = bytes32(uint256(1));
         address predictedAsset =
             LibClone.predictDeterministicAddress(tokenFactory.IMPLEMENTATION(), salt, address(tokenFactory));
+        address predictedTimelock = _predictTimelock();
 
-        address[] memory excludedFromBalanceLimit = new address[](4);
+        address[] memory excludedFromBalanceLimit = new address[](5);
         excludedFromBalanceLimit[0] = address(dopplerHookInitializer);
         excludedFromBalanceLimit[1] = address(hookMigrator);
         excludedFromBalanceLimit[2] = address(hookMigratorLocker);
         excludedFromBalanceLimit[3] = address(manager);
+        excludedFromBalanceLimit[4] = predictedTimelock;
 
         (address asset,,, address timelock,) = airlock.create(
             CreateParams({
@@ -395,6 +396,7 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
 
         DopplerERC20V1 token = DopplerERC20V1(asset);
         assertEq(asset, predictedAsset, "asset prediction mismatch");
+        assertEq(timelock, predictedTimelock, "timelock prediction mismatch");
         _assertActiveLimit(token);
         assertTrue(token.isExcludedFromBalanceLimit(address(dopplerHookInitializer)), "initializer should be excluded");
         assertTrue(token.isExcludedFromBalanceLimit(address(hookMigrator)), "hook migrator should be excluded");
@@ -411,7 +413,7 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
         _swapOnMigrationPoolFor(asset, address(0));
         _assertActiveLimit(token);
         assertEq(token.owner(), timelock, "owner should transfer to timelock");
-        assertTrue(token.isExcludedFromBalanceLimit(timelock), "timelock should be auto-excluded on ownership transfer");
+        assertTrue(token.isExcludedFromBalanceLimit(timelock), "timelock should be explicitly excluded");
     }
 
     function test_dopplerHookInitializer_V1ActiveMaxBalance_RevertsWithoutInitializerExclusion() public {
@@ -456,11 +458,13 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
         bytes32 salt = bytes32(uint256(11));
         address predictedAsset = _predictAsset(salt);
         address v2Pair = _createV2Pair(predictedAsset, splitWeth);
+        address predictedTimelock = _predictTimelock();
 
-        address[] memory excludedFromBalanceLimit = new address[](3);
+        address[] memory excludedFromBalanceLimit = new address[](4);
         excludedFromBalanceLimit[0] = address(dopplerHookInitializer);
         excludedFromBalanceLimit[1] = address(manager);
         excludedFromBalanceLimit[2] = address(v2Migrator);
+        excludedFromBalanceLimit[3] = predictedTimelock;
 
         (address asset,,, address timelock, address migrationPool) = _create(
             salt,
@@ -474,6 +478,7 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
         DopplerERC20V1 token = DopplerERC20V1(asset);
         assertEq(asset, predictedAsset, "asset prediction mismatch");
         assertEq(migrationPool, v2Pair, "migration pair mismatch");
+        assertEq(timelock, predictedTimelock, "timelock prediction mismatch");
         _assertActiveLimit(token);
         _assertExcluded(token, excludedFromBalanceLimit);
         assertTrue(token.isExcludedFromBalanceLimit(v2Pair), "migration pair should be auto-excluded by lockPool");
@@ -485,7 +490,7 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
 
         _assertActiveLimit(token);
         assertEq(token.owner(), timelock, "owner should transfer to timelock");
-        assertTrue(token.isExcludedFromBalanceLimit(timelock), "timelock should be auto-excluded on ownership transfer");
+        assertTrue(token.isExcludedFromBalanceLimit(timelock), "timelock should be explicitly excluded");
         assertGt(DopplerERC20V1(asset).balanceOf(v2Pair), 0, "pair should receive migrated asset");
     }
 
@@ -584,7 +589,7 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
         _swapOnMigrationPoolFor(asset, WETH_MAINNET);
         _assertActiveLimit(token);
         assertEq(token.owner(), actualTimelock, "owner should transfer to timelock");
-        assertGt(token.balanceOf(address(hookMigratorLocker)), 0, "locker should receive migrated asset");
+        assertGt(token.balanceOf(address(manager)), 0, "PoolManager should hold migrated asset");
     }
 
     function test_lockableUniswapV3Initializer_V1ActiveMaxBalance_RevertsWithoutPoolExclusion() public {
@@ -929,10 +934,8 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
     }
 
     function _mainnetV2Migrator() internal returns (UniswapV2MigratorSplit migrator) {
-        TopUpDistributor topUpDistributor = new TopUpDistributor(address(airlock));
-        migrator = new UniswapV2MigratorSplit(
-            address(airlock), IUniswapV2Factory(UNISWAP_V2_FACTORY_MAINNET), topUpDistributor, WETH_MAINNET
-        );
+        migrator =
+            new UniswapV2MigratorSplit(address(airlock), IUniswapV2Factory(UNISWAP_V2_FACTORY_MAINNET), WETH_MAINNET);
 
         address[] memory modules = new address[](1);
         modules[0] = address(migrator);
@@ -941,7 +944,6 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
 
         vm.startPrank(AIRLOCK_OWNER);
         airlock.setModuleState(modules, states);
-        topUpDistributor.setPullUp(address(migrator), true);
         vm.stopPrank();
     }
 
@@ -989,15 +991,15 @@ contract DopplerERC20V1MaxBalanceIntegrationTest is Deployers {
         ISwapRouter(UNISWAP_V3_ROUTER_MAINNET)
             .exactInputSingle(
                 ISwapRouter.ExactInputSingleParams({
-                tokenIn: WETH_MAINNET,
-                tokenOut: asset,
-                fee: 3000,
-                recipient: address(0x666),
-                deadline: block.timestamp,
-                amountIn: 1000 ether,
-                amountOutMinimum: 0,
-                sqrtPriceLimitX96: priceLimit
-            })
+                    tokenIn: WETH_MAINNET,
+                    tokenOut: asset,
+                    fee: 3000,
+                    recipient: address(0x666),
+                    deadline: block.timestamp,
+                    amountIn: 1000 ether,
+                    amountOutMinimum: 0,
+                    sqrtPriceLimitX96: priceLimit
+                })
             );
 
         (, int24 currentTick,,,,,) = IUniswapV3Pool(pool).slot0();

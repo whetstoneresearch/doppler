@@ -3,7 +3,6 @@ pragma solidity ^0.8.24;
 
 import { WETH } from "@solady/tokens/WETH.sol";
 import { ERC20, SafeTransferLib } from "@solmate/utils/SafeTransferLib.sol";
-import { TopUpDistributor } from "src/TopUpDistributor.sol";
 import { ImmutableAirlock } from "src/base/ImmutableAirlock.sol";
 import { ProceedsSplitter, SplitConfiguration } from "src/base/ProceedsSplitter.sol";
 import { ILiquidityMigrator } from "src/interfaces/ILiquidityMigrator.sol";
@@ -15,8 +14,8 @@ import { UniswapV2Locker } from "src/lockers/UniswapV2Locker.sol";
 /**
  * @title Uniswap V2 Migrator with Proceeds Split
  * @author Whetstone Research
- * @notice Initializes and handles the migration of liquidity into Uniswap V2 pools, also performs the proceeds split
- * logic during migration if necessary and pulls up the top-ups from the `TopUpDistributor` contract
+ * @notice Initializes and handles the migration of liquidity into Uniswap V2 pools and performs the proceeds split
+ * logic during migration if necessary
  * @custom:security-contact security@whetstone.cc
  */
 contract UniswapV2MigratorSplit is ILiquidityMigrator, ImmutableAirlock, ProceedsSplitter {
@@ -37,15 +36,9 @@ contract UniswapV2MigratorSplit is ILiquidityMigrator, ImmutableAirlock, Proceed
     /**
      * @param airlock_ Address of the Airlock contract
      * @param factory_ Address of the Uniswap V2 factory
-     * @param topUpDistributor Address of the TopUpDistributor contract
      * @param weth_ Address of the WETH contract
      */
-    constructor(
-        address airlock_,
-        IUniswapV2Factory factory_,
-        TopUpDistributor topUpDistributor,
-        address weth_
-    ) ImmutableAirlock(airlock_) ProceedsSplitter(topUpDistributor) {
+    constructor(address airlock_, IUniswapV2Factory factory_, address weth_) ImmutableAirlock(airlock_) {
         factory = factory_;
         weth = WETH(payable(weth_));
         locker = new UniswapV2Locker(airlock_, this);
@@ -115,11 +108,19 @@ contract UniswapV2MigratorSplit is ILiquidityMigrator, ImmutableAirlock, Proceed
         address token1,
         address recipient
     ) internal virtual returns (uint256 liquidity) {
+        // Track whether wrapping native token into WETH flips token order relative to `sqrtPriceX96`.
+        bool isOrderFlipped;
+
         if (token0 == address(0)) {
             token0 = address(weth);
             weth.deposit{ value: address(this).balance }();
-            (token0, token1) = token0 < token1 ? (token0, token1) : (token1, token0);
+
+            if (token0 > token1) {
+                (token0, token1) = (token1, token0);
+                isOrderFlipped = true;
+            }
         }
+
         uint256 balance0 = ERC20(token0).balanceOf(address(this));
         uint256 balance1 = ERC20(token1).balanceOf(address(this));
 
@@ -127,14 +128,20 @@ contract UniswapV2MigratorSplit is ILiquidityMigrator, ImmutableAirlock, Proceed
             (balance0, balance1) = _distributeSplit(token0, token1, balance0, balance1);
         }
 
-        (uint256 depositAmount0, uint256 depositAmount1) =
-            MigrationMath.computeDepositAmounts(balance0, balance1, sqrtPriceX96);
+        // Compute deposit amounts in original token order, then sort to match pool order.
+        (uint256 balanceA, uint256 balanceB) = isOrderFlipped ? (balance1, balance0) : (balance0, balance1);
 
-        if (depositAmount1 > balance1) {
-            (, depositAmount1) = MigrationMath.computeDepositAmounts(depositAmount0, balance1, sqrtPriceX96);
+        (uint256 depositAmountA, uint256 depositAmountB) =
+            MigrationMath.computeDepositAmounts(balanceA, balanceB, sqrtPriceX96);
+
+        if (depositAmountB > balanceB) {
+            (, depositAmountB) = MigrationMath.computeDepositAmounts(depositAmountA, balanceB, sqrtPriceX96);
         } else {
-            (depositAmount0,) = MigrationMath.computeDepositAmounts(balance0, depositAmount1, sqrtPriceX96);
+            (depositAmountA,) = MigrationMath.computeDepositAmounts(balanceA, depositAmountB, sqrtPriceX96);
         }
+
+        (uint256 depositAmount0, uint256 depositAmount1) =
+            isOrderFlipped ? (depositAmountB, depositAmountA) : (depositAmountA, depositAmountB);
 
         // Pool was created beforehand along the asset token deployment
         address pool = factory.getPair(token0, token1);

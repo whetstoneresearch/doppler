@@ -2,7 +2,6 @@
 pragma solidity ^0.8.24;
 
 import { SafeTransferLib } from "@solady/utils/SafeTransferLib.sol";
-import { TopUpDistributor } from "src/TopUpDistributor.sol";
 import { WAD } from "src/types/Wad.sol";
 
 /**
@@ -42,16 +41,8 @@ event DistributeSplit(address indexed token0, address indexed token1, address in
  * @dev Base contract to be inherited by the migrators to implement the proceeds split logic
  */
 abstract contract ProceedsSplitter {
-    /// @notice Address of the TopUpDistributor contract
-    TopUpDistributor public immutable TOP_UP_DISTRIBUTOR;
-
     /// @notice Configuration of proceeds split, stored by asset since they are unique
     mapping(address token0 => mapping(address token1 => SplitConfiguration config)) public splitConfigurationOf;
-
-    /// @param topUpDistributor Address of the TopUpDistributor contract
-    constructor(TopUpDistributor topUpDistributor) {
-        TOP_UP_DISTRIBUTOR = topUpDistributor;
-    }
 
     /**
      * @dev Sets the proceeds split configuration for an asset / numeraire pair, ordered in ascending
@@ -101,7 +92,6 @@ abstract contract ProceedsSplitter {
             balanceLeft0 = balance0 - splitAmount;
         }
 
-        TOP_UP_DISTRIBUTOR.pullUp(token0, token1, config.recipient);
         if (splitAmount == 0) return (balance0, balance1);
 
         emit DistributeSplit(token0, token1, config.recipient, splitAmount);
